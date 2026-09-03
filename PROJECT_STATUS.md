@@ -6,15 +6,15 @@
 ## Completed (implemented AND tested)
 - **Architecture Specification (`docs/ARCHITECTURE.md`)**:
   - Defined system overview and non-negotiable core principles.
-  - Formulated full end-to-end architecture with Mermaid diagrams.
-  - Justified unified telemetry storage decision (ClickHouse over Loki/Tempo/Prometheus) with DDL schemas for logs, spans, metrics, and dependency aggregations.
-  - Specified PostgreSQL multi-tenant schema with Row-Level Security (RLS) policies.
-  - Documented ingestion backpressure, memory limiters, and rate limiting.
-  - Defined service dependency graph derivation from traces.
-  - Specified statistical anomaly detection (rolling baseline + Z-score) with rule-based fallback.
-  - Detailed RCA v1 diagnostic framework, evidence tiers (Observed, Correlated, Inferred), and confidence formula.
-  - Outlined mockable notification interface (Slack/Email) and fault-injection evaluation harness.
-  - Configured project baseline with `.gitignore` and `.env.example`.
+  - Specified OTLP/HTTP ingest gateway with API key validation (Redis token bucket) and server-side `org_id` stamping (overwriting client attributes). MVP is HTTP only.
+  - Specified ClickHouse tenant isolation with dedicated `TelemetryQueryService`, parameterization without raw SQL in handlers, read-only query user, and cross-tenant tests.
+  - Fixed PostgreSQL RLS with `FORCE ROW LEVEL SECURITY`, `org_id` on all tenant tables (including `incident_evidence`), non-owner runtime role (`microinsight_app`), and explicit session context handling for pre-auth lookups and background workers.
+  - Redesigned dependency aggregation as a scheduled windowed job using quantile states (`quantilesExactWeightedState`), deriving request volume/errors/latency from spans, and reserving metrics exclusively for system resources (CPU, memory).
+  - Standardized anomaly baseline on trailing 24h window, Median/MAD formulation, minimum samples ($N_{\text{min}}=36$), consecutive-cycle confirmation ($K=2$), 1-minute evaluation interval, with seasonality deferred post-MVP.
+  - Formulated Caller/Callee terminology, defined root cause as the deepest anomalous callee that became anomalous first, and provided complete mathematical confidence score formula with explicit inputs.
+  - Documented server-side sessions, complete API endpoint catalog, full repository structure, architectural assumptions, and risk mitigations.
+  - Added missing database tables: `invitations`, `tokens`, `sessions`, `incident_events`, `incident_anomalies`, `alert_policies`, and assigned user references.
+  - Selected and pinned ARQ as the async task queue, pinned verified stable versions, and marked unbenchmarked figures as `(expected; unverified until benchmarked)`.
 
 ## In progress
 - (none yet)

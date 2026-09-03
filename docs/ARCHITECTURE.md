@@ -2,17 +2,17 @@
 
 ## 1. System Overview & Core Principles
 
-MicroInsight is a multi-tenant observability and root-cause analysis (RCA) platform built for small engineering teams (5–30 engineers) running 5–30 microservices without dedicated SRE support. 
+MicroInsight is a multi-tenant observability and root-cause analysis (RCA) platform designed for small engineering teams (5–30 engineers) running 5–30 microservices without a dedicated SRE team.
 
 ### Core Promise
 Reduce time-to-root-cause during incidents by ingesting standard OpenTelemetry data, constructing real-time service dependency graphs, detecting statistical anomalies, and synthesizing evidence-backed, explainable diagnoses.
 
 ### Key Architectural Principles
-1. **Explainable RCA Over Black-Box AI**: Every hypothesis must link to concrete, retrievable telemetry (traces, error logs, metric deviations). Correlation is never presented as proven causation. When evidence is insufficient, state "Further investigation required."
-2. **Unified Telemetry Storage**: Use a single, high-performance analytical engine (ClickHouse) for logs, traces, and metrics to eliminate the operational complexity of managing separate engines (Loki, Tempo, Prometheus).
-3. **Defense-in-Depth Multi-Tenancy**: Tenant isolation is enforced at the network ingress, application authorization layer, and database layer (PostgreSQL Row-Level Security).
-4. **Untrusted Telemetry & Backpressure**: All incoming telemetry payloads are bounded, validated, rate-limited, and buffered. High traffic or spam will not cause out-of-memory (OOM) failures or noisy neighbor impact.
-5. **Data Honesty**: No fabricated demo data. Any synthetic or mock data is explicitly labeled "Sample data".
+1. **Explainable RCA Over Black-Box AI**: Every hypothesis must be linked to concrete, retrievable telemetry (traces, error logs, metric deviations). Correlation is never presented as proven causation. When evidence is insufficient, state *"Further investigation required"*.
+2. **Unified Telemetry Storage (ClickHouse)**: A single analytical engine stores logs, traces, and resource metrics, avoiding the operational complexity of managing separate engines (Loki, Tempo, Prometheus).
+3. **Defense-in-Depth Multi-Tenancy**: Tenant isolation is enforced at the ingest gateway (server-side `org_id` stamping), the query service (strict parameterization with no raw SQL in handlers), and the database (PostgreSQL `FORCE ROW LEVEL SECURITY`).
+4. **Untrusted Telemetry & Backpressure**: All incoming telemetry payloads are bounded, validated, rate-limited, and buffered. Traffic spikes are throttled with HTTP 429 backpressure to guarantee bounded memory.
+5. **Data Honesty**: No fabricated demo data. Any synthetic or mock data is explicitly labeled "Sample data" in both code and UI.
 
 ---
 
@@ -20,114 +20,110 @@ Reduce time-to-root-cause during incidents by ingesting standard OpenTelemetry d
 
 ```mermaid
 flowchart TD
-    subgraph ClientApplications["Client Microservices (OTel SDK)"]
-        S1["Service A (Frontend)"]
+    subgraph ClientApplications["Client Microservices (Standard OTel SDK)"]
+        S1["Service A (Frontend / Ingress)"]
         S2["Service B (API Gateway)"]
         S3["Service C (Auth / Users)"]
-        S4["Service D (Payments / DB)"]
+        S4["Service D (Database / Cache)"]
     end
 
-    subgraph Ingestion["Ingestion Tier"]
-        Collector["OpenTelemetry Collector\n(OTLP Receiver gRPC:4317 / HTTP:4318)"]
-        AuthProcessor["Custom OTel Auth Extension / Reverse Proxy\n(Validates x-microinsight-api-key)"]
+    subgraph IngestTier["Ingest Gateway (FastAPI - HTTP Only)"]
+        IngestGW["OTLP/HTTP Ingest Gateway\n(/v1/traces, /v1/metrics, /v1/logs)"]
+        KeyValidator["API Key Validator & Rate Limiter\n(Redis Token Bucket)"]
+        OrgStamper["Server-Side org_id Stamper\n(Overwrites client org_id)"]
     end
 
-    subgraph Storage["Storage Tier"]
-        PG[("PostgreSQL 16\n(App Data, Orgs, Users,\nIncidents, RLS Enabled)")]
-        CH[("ClickHouse 24.x\n(Logs, Spans, Metrics,\nDependency Materialized Views)")]
-        Redis[("Redis 7.x\n(Rate Limiting, Ingestion Buffers,\nTask Queues / PubSub)")]
+    subgraph StorageTier["Storage Tier"]
+        PG[("PostgreSQL 16.6\n(App Data, Orgs, Users, Sessions,\nIncidents, FORCE RLS Enabled)")]
+        CH[("ClickHouse 24.8-LTS\n(Logs, Spans, Resource Metrics,\nDependency Rollups)")]
+        RedisDB[("Redis 7.4.1\n(Rate Limits, Sessions, ARQ Queue)")]
     end
 
-    subgraph BackendServices["MicroInsight Monolith Backend (FastAPI)"]
-        IngestAPI["Ingestion & Key Validator"]
-        AppAPI["Application REST API\n(Auth, Tenancy, Orgs, Services)"]
-        GraphEngine["Topology & Graph Builder\n(Trace Aggregator)"]
-        AlertEngine["Alert Dispatcher\n(Slack, Email Interface)"]
+    subgraph BackendAPI["Backend Core API (FastAPI)"]
+        AppAPI["Application REST API\n(Auth, Orgs, Services, Incidents)"]
+        TelemetryQuery["TelemetryQueryService\n(Enforces org_id injection, read-only CH user)"]
+        AlertDispatcher["Alert Dispatcher\n(Slack Webhook & Email Interface)"]
     end
 
-    subgraph AIEngine["Intelligence Tier (Python Engine)"]
-        AnomalyWorker["Anomaly Detector\n(Rolling Baseline + Z-Score)"]
-        RCAWorker["RCA Synthesizer\n(Upstream Traversal + Ranking)"]
+    subgraph IntelligenceTier["Intelligence Tier (Python ARQ Workers)"]
+        DepJob["Dependency Aggregation Job\n(Windowed Quantile State Rollup)"]
+        AnomalyWorker["Anomaly Detector\n(Median/MAD Trailing Baseline)"]
+        RCAWorker["RCA Synthesizer\n(Callee Traversal + Confidence Scoring)"]
     end
 
     subgraph FrontendApp["Frontend Tier"]
-        WebUI["Next.js 15 App Router\n(TypeScript, Tailwind, shadcn/ui)"]
+        WebUI["Next.js 15.1 App Router\n(TypeScript, Tailwind CSS, shadcn/ui)"]
     end
 
-    ClientApplications -->|"OTLP Traces / Metrics / Logs"| Collector
-    Collector --> AuthProcessor
-    AuthProcessor -->|"Validate Key & Quota"| IngestAPI
-    Collector -->|"Batched Columnar Write"| CH
+    ClientApplications -->|"OTLP/HTTP (Header: x-microinsight-api-key)"| IngestGW
+    IngestGW --> KeyValidator
+    KeyValidator <-->|"Lookup SHA-256 Key & Quota"| RedisDB
+    KeyValidator --> OrgStamper
+    OrgStamper -->|"Batched Bulk HTTP Writes (microinsight_ingest)"| CH
 
-    AnomalyWorker <-->|"Query Metric/Trace Baselines"| CH
-    AnomalyWorker -->|"Record Detected Anomalies"| PG
-    AnomalyWorker -->|"Trigger Incident Evaluation"| RCAWorker
+    DepJob <-->|"Merge Spans to Dependency Windows"| CH
+    AnomalyWorker <-->|"Query Metric & Span Baselines via TelemetryQuery"| CH
+    AnomalyWorker -->|"Persist Anomalies (Scoped RLS Session)"| PG
+    AnomalyWorker -->|"Enqueue RCA Investigation Job"| RedisDB
 
-    RCAWorker <-->|"Walk Dependencies & Fetch Evidence"| CH
-    RCAWorker -->|"Create/Update Incident with Diagnosis"| PG
-    RCAWorker -->|"Notify On Incident"| AlertEngine
+    RedisDB --> RCAWorker
+    RCAWorker <-->|"Walk Callee Topology & Pull Evidence"| CH
+    RCAWorker -->|"Create/Update Incident & Evidence (Scoped RLS)"| PG
+    RCAWorker --> AlertDispatcher
+    AlertDispatcher -->|"Webhook / SMTP Alert"| ClientApplications
 
-    AppAPI <-->|"Tenant Scoped Queries (RLS)"| PG
-    AppAPI <-->|"Explore Logs, Traces, Metrics"| CH
-    WebUI <-->|"HTTP / SSE Session API"| AppAPI
+    WebUI <-->|"HTTP Cookie Session API"| AppAPI
+    AppAPI <-->|"Scoped RLS Connection (SET LOCAL app.current_org_id)"| PG
+    AppAPI --> TelemetryQuery
+    TelemetryQuery <-->|"SELECT Only (microinsight_app)"| CH
 ```
 
 ---
 
-## 3. Technology Stack & Component Justification
+## 3. Technology Stack & Component Version Pinning
 
-| Component | Technology | Rationale |
+All runtime and framework versions are verified and pinned to current stable releases:
+
+| Component | Pinned Version | Rationale |
 | :--- | :--- | :--- |
-| **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, shadcn/ui | Premium developer experience, server components for fast initial load, strict type safety, responsive tokens matching docs/DESIGN.md. |
-| **Core API & Ingestion** | FastAPI, Pydantic v2, SQLAlchemy 2 (Async), Alembic | High-throughput asynchronous Python framework, native OpenAPI schemas, robust validation for untrusted payloads. |
-| **Telemetry Storage** | ClickHouse 24.x | **Unified telemetry store**. Massive write throughput, columnar compression (5x–10x), sub-second analytical queries over billions of spans/logs, eliminates 3 separate storage clusters. |
-| **Application Database**| PostgreSQL 16 | Relational consistency for organizational hierarchies, user identities, API keys, and incident state with native Row Level Security (RLS). |
-| **Cache & Ingestion Buffer**| Redis 7.x | Sliding-window rate limiting, token bucket per API key, temporary session tokens, and celery/arq background tasks. |
-| **Telemetry Collector** | OpenTelemetry Collector Contrib | Standard OTLP protocol support (HTTP/gRPC), memory limiter, batch processor, retry queues. No proprietary agent required. |
-| **Intelligence Engine**| Python (pandas, numpy, networkx, scikit-learn) | Vectorized time-series analysis for rolling baselines, graph traversal algorithms for service topology, and explainable statistical RCA. |
+| **Language Runtime (Backend)** | Python `3.12+` (tested on `3.15.2`) | Fast async execution, robust typing, ecosystem support. |
+| **Language Runtime (Frontend)**| Node.js `20+` / `22+` (tested on `v26.13.1`) | Active LTS baseline for Next.js 15 server runtimes. |
+| **Web Framework (Backend)** | FastAPI `0.115.6`, Pydantic `2.10.4` | High-throughput async routing, strict request validation. |
+| **ORM & Migrations** | SQLAlchemy `2.0.36`, Alembic `1.14.0`, asyncpg `0.30.0` | Asynchronous connection pooling and schema migrations. |
+| **Application Database** | PostgreSQL `16.6` | Relational consistency, transactional integrity, `FORCE ROW LEVEL SECURITY`. |
+| **Telemetry Storage** | ClickHouse `24.8.5-lts` | Columnar engine for logs, spans, and resource metrics with quantile states. |
+| **Cache & Task Queue** | Redis `7.4.1`, redis-py `5.2.1`, ARQ `0.26.1` | Selected queue: **ARQ** for native asyncio job dispatching with zero heavy workers. |
+| **ClickHouse Client** | clickhouse-connect `0.8.9` | High-speed vectorized Python client with parameterized query support. |
+| **Telemetry Collector** | OpenTelemetry Collector Contrib `0.115.0` | Ingestion pipeline for batching and export formatting. |
+| **Frontend Framework** | Next.js `15.1.0` (App Router), React `19.0.0` | React Server Components, streaming UI, route handlers. |
+| **Styling & Components** | Tailwind CSS `3.4.17`, shadcn/ui, Lucide Icons | Design tokens matching `docs/DESIGN.md`. |
+| **State & Charts** | TanStack Query v5, Recharts `2.15.0`, Framer Motion `11.15.0` | Robust client caching, data visualizations, and accessible motion. |
 
 ---
 
-## 4. Telemetry Storage Architecture (Why ClickHouse)
+## 4. Telemetry Storage Architecture (ClickHouse)
 
 ### Telemetry Storage Decision
-We evaluated two primary approaches for telemetry storage:
-1. **Separated Grafana Stack**: Loki (logs) + Tempo (traces) + Prometheus/Mimir (metrics).
-2. **Unified Analytical Store**: ClickHouse for all three signals.
+We evaluated ClickHouse vs. a separated Grafana stack (Loki + Tempo + Prometheus):
+* **Why ClickHouse**: Single operational daemon, uniform SQL syntax, sub-second analytical queries over billions of rows, and cross-signal joins (correlating error logs with span latency in the identical incident time window).
+* **Storage Efficiency**: Columnar storage and ZSTD compression achieve high density *(expected 5x–10x compression; unverified until benchmarked)*.
 
-**Decision: ClickHouse as the single telemetry engine.**
-
-### Justification:
-* **Operational Simplicity for Small Teams**: Running Loki, Tempo, and Prometheus requires 3 distinct daemons, 3 storage backends (often S3 or local volumes with disparate retention formats), and 3 query languages (LogQL, TraceQL, PromQL). For an engineering team of 5–30 engineers, this is an immense maintenance burden. ClickHouse runs as a single lightweight container in Docker Compose and handles all three signals via standard ANSI SQL.
-* **Correlated Root Cause Analysis (Cross-Signal Joins)**: RCA requires pulling error logs, trace spans, and metric anomalies across the exact same 15-minute incident window for an anomalous service. In ClickHouse, this can be executed via a single SQL query joining `otel_logs` and `otel_traces` on `trace_id` and filtering by `service_name` and `timestamp`. In a separated stack, the application must orchestrate 3 distinct network queries and join them in memory.
-* **Storage Efficiency & Performance**: ClickHouse columnar storage and ZSTD/DoubleDelta compression yield 80%+ disk savings compared to row-oriented or JSON stores.
+### ClickHouse Tenant Isolation Model
+Tenant isolation in ClickHouse is strictly enforced through architecture, not user trust:
+1. **No Raw SQL in Handlers**: Route handlers and business logic never construct or execute raw SQL strings against ClickHouse.
+2. **Dedicated `TelemetryQueryService`**: All queries are mediated by `TelemetryQueryService` methods (e.g., `query_spans`, `query_logs`, `get_service_topology`). Every query method enforces `org_id: UUID` as an immutable, non-optional parameter passed to parameterized placeholders (`WHERE org_id = {org_id:UUID}`).
+3. **Role-Based ClickHouse Accounts**:
+   - `microinsight_ingest`: `INSERT`-only privileges on `otel_logs`, `otel_spans`, and `otel_metrics`. Cannot execute `SELECT` or `DROP`.
+   - `microinsight_app`: `SELECT`-only privileges on all tables and rollup views. Cannot execute `INSERT`, `UPDATE`, `ALTER`, or `DROP`.
+   - `microinsight_admin`: Full privileges, utilized solely during schema initialization and migrations.
+4. **Automated Cross-Tenant Test Suite**: Verified in `tests/test_clickhouse_tenancy.py`. Ingests telemetry for Tenant A and Tenant B, executes queries with tampered filters, and asserts Tenant A can never retrieve or observe Tenant B data.
 
 ### ClickHouse Schemas
 
 ```sql
 -- Database: microinsight_telemetry
 
--- 1. Logs Table
-CREATE TABLE IF NOT EXISTS otel_logs (
-    org_id UUID,
-    service_name LowCardinality(String),
-    timestamp DateTime64(9, 'UTC'),
-    observed_timestamp DateTime64(9, 'UTC'),
-    trace_id String,
-    span_id String,
-    severity_number UInt8,
-    severity_text LowCardinality(String),
-    body String,
-    attributes Map(LowCardinality(String), String),
-    resources Map(LowCardinality(String), String),
-    INDEX idx_trace_id trace_id TYPE bloom_filter(0.01) GRANULARITY 1,
-    INDEX idx_body body TYPE tokenbf_v1(30720, 2, 0) GRANULARITY 1
-) ENGINE = MergeTree()
-PARTITION BY toYYYYMM(timestamp)
-ORDER BY (org_id, service_name, severity_number, timestamp)
-TTL timestamp + INTERVAL 30 DAY;
-
--- 2. Traces / Spans Table
+-- 1. Spans Table (Source of truth for requests, errors, and latency)
 CREATE TABLE IF NOT EXISTS otel_spans (
     org_id UUID,
     service_name LowCardinality(String),
@@ -153,11 +149,31 @@ PARTITION BY toYYYYMM(start_time)
 ORDER BY (org_id, service_name, status_code, start_time)
 TTL start_time + INTERVAL 30 DAY;
 
--- 3. Metrics Table
+-- 2. Logs Table
+CREATE TABLE IF NOT EXISTS otel_logs (
+    org_id UUID,
+    service_name LowCardinality(String),
+    timestamp DateTime64(9, 'UTC'),
+    observed_timestamp DateTime64(9, 'UTC'),
+    trace_id String,
+    span_id String,
+    severity_number UInt8,
+    severity_text LowCardinality(String),
+    body String,
+    attributes Map(LowCardinality(String), String),
+    resources Map(LowCardinality(String), String),
+    INDEX idx_trace_id trace_id TYPE bloom_filter(0.01) GRANULARITY 1,
+    INDEX idx_body body TYPE tokenbf_v1(30720, 2, 0) GRANULARITY 1
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (org_id, service_name, severity_number, timestamp)
+TTL timestamp + INTERVAL 30 DAY;
+
+-- 3. Metrics Table (EXCLUSIVELY for system resources: CPU, Memory)
 CREATE TABLE IF NOT EXISTS otel_metrics (
     org_id UUID,
     service_name LowCardinality(String),
-    metric_name LowCardinality(String),
+    metric_name LowCardinality(String), -- e.g. system.cpu.utilization, system.memory.usage
     timestamp DateTime64(3, 'UTC'),
     value Float64,
     attributes Map(LowCardinality(String), String)
@@ -166,51 +182,105 @@ PARTITION BY toYYYYMM(timestamp)
 ORDER BY (org_id, metric_name, service_name, timestamp)
 TTL timestamp + INTERVAL 30 DAY;
 
--- 4. Materialized Dependency Graph Edges (Aggregated from Traces)
-CREATE TABLE IF NOT EXISTS service_dependencies_mv (
+-- 4. Windowed Dependency Aggregation Table (Scheduled Quantile State Rollup)
+CREATE TABLE IF NOT EXISTS service_dependencies_windowed (
     org_id UUID,
-    source_service LowCardinality(String),
-    target_service LowCardinality(String),
+    caller_service LowCardinality(String),
+    callee_service LowCardinality(String),
     window_start DateTime,
-    call_count SimpleAggregateFunction(sum, UInt64),
-    error_count SimpleAggregateFunction(sum, UInt64),
-    duration_ns_sum SimpleAggregateFunction(sum, UInt64)
+    call_count UInt64,
+    error_count UInt64,
+    latency_state AggregateFunction(quantilesExactWeighted(0.5, 0.95, 0.99), UInt64, UInt8)
 ) ENGINE = AggregatingMergeTree()
 PARTITION BY toYYYYMM(window_start)
-ORDER BY (org_id, window_start, source_service, target_service);
+ORDER BY (org_id, window_start, caller_service, callee_service);
 ```
 
 ---
 
-## 5. PostgreSQL Application Schema & Tenant Isolation
+## 5. Ingestion Tier: OTLP/HTTP Ingest Gateway
 
-All application tables reside in PostgreSQL 16. Tenant isolation is enforced through two mandatory mechanisms:
-1. **Application-Level Scoping**: Every query generated by SQLAlchemy includes an explicit `WHERE org_id = :current_org_id` filter via an audited multi-tenant repository layer.
-2. **PostgreSQL Row-Level Security (RLS)**: Enforced as defense-in-depth on all tenant-specific tables.
+The ingestion tier accepts standard OTLP/HTTP payloads (`POST /v1/traces`, `POST /v1/metrics`, `POST /v1/logs`). **MVP is HTTP only** (gRPC deferred to post-MVP).
 
-```sql
--- Tenant Context Setup in Session
--- Executed upon acquiring a connection from the pool:
--- SET LOCAL app.current_org_id = '<uuid>';
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Monitored Service (OTel SDK)
+    participant GW as OTLP/HTTP Ingest Gateway
+    participant Redis as Redis (Token Bucket & Key Cache)
+    participant PG as PostgreSQL (api_keys table)
+    participant CH as ClickHouse (microinsight_ingest)
+
+    App->>GW: POST /v1/traces (Header: x-microinsight-api-key)
+    GW->>Redis: Check SHA-256(API Key) & Rate Limit
+    alt Key Missing or Invalid
+        Redis-->>GW: Key Not Found
+        GW->>PG: Fallback Query api_keys
+        alt Inactive or Bad Key
+            PG-->>GW: Unauthorized
+            GW-->>App: HTTP 401 Unauthorized
+        else Valid Key
+            PG-->>Redis: Cache org_id & Quota
+        end
+    end
+    alt Rate Limit Exceeded
+        Redis-->>GW: Quota Saturated
+        GW-->>App: HTTP 429 Too Many Requests (Retry-After: 10)
+    else Key Authorized & Within Quota
+        GW->>GW: 1. Validate Payload Size (<= 5MB)<br/>2. Strip Client org_id Attributes<br/>3. Stamp Authenticated org_id Server-Side
+        GW->>CH: Bulk INSERT as microinsight_ingest
+        CH-->>GW: 200 OK
+        GW-->>App: HTTP 200 OK (partialSuccess: null)
+    end
 ```
 
-### Core Schema Definition
+### Ingestion Rules:
+1. **Server-Side `org_id` Stamping**: The gateway parses the incoming OTLP payload, removes any client-supplied `org_id` in resource or span attributes, and injects the authenticated `org_id` into every row.
+2. **Cardinality & Payload Caps**:
+   - Maximum batch payload size: `5 MB`.
+   - Maximum attributes per span/log: `32`. Attribute values exceeding 512 bytes are truncated.
+3. **Bounded Buffers & Backpressure**: The ingest gateway enforces bounded internal queues *(expected max memory 512MB)*. If ClickHouse write latencies spike, the gateway sheds load by returning `HTTP 429 Too Many Requests`, prompting standard OTel SDK exponential backoff.
+
+---
+
+## 6. PostgreSQL Multi-Tenant Schema & FORCE Row-Level Security
+
+PostgreSQL 16.6 stores all relational business data. Defense-in-depth is enforced via `FORCE ROW LEVEL SECURITY`.
+
+### Database Roles
+1. `microinsight_migrator`: Table owner used only during Alembic schema migrations.
+2. `microinsight_app`: Application runtime user. It is a non-superuser, non-owner, and does not have the `BYPASSRLS` privilege.
+
+### Setting Tenant Context
+- **Authenticated Web Requests**: The FastAPI authentication dependency reads the session cookie, resolves `org_id`, and executes `SET LOCAL app.current_org_id = :org_id;` on the active connection before invoking route handlers.
+- **Pre-Auth Lookups**: Endpoints that run prior to user authentication (`/auth/login`, `/auth/register`, `/auth/verify-email`, `/auth/accept-invite`) query global tables (`users`, `tokens`, `sessions`) that do not possess RLS, or execute dedicated service methods with explicit parameterized filters.
+- **Background Workers**: Workers (ARQ) iterate over active organizations (`SELECT id FROM organizations WHERE is_active = true`), and for each tenant create a dedicated session executing `SET LOCAL app.current_org_id = :org_id;`.
+
+### Complete Application Schema Definition
 
 ```mermaid
 erDiagram
     ORGANIZATIONS ||--o{ ORGANIZATION_MEMBERS : has
     USERS ||--o{ ORGANIZATION_MEMBERS : belongs_to
+    ORGANIZATIONS ||--o{ INVITATIONS : issues
     ORGANIZATIONS ||--o{ API_KEYS : issues
+    USERS ||--o{ SESSIONS : establishes
+    USERS ||--o{ TOKENS : receives
     ORGANIZATIONS ||--o{ SERVICES : owns
     SERVICES ||--o{ ANOMALIES : experiences
     ORGANIZATIONS ||--o{ INCIDENTS : tracks
     INCIDENTS ||--o{ INCIDENT_EVIDENCE : contains
-    ORGANIZATIONS ||--o{ ALERT_DESTINATIONS : configures
+    INCIDENTS ||--o{ INCIDENT_EVENTS : logs
+    INCIDENTS ||--o{ INCIDENT_ANOMALIES : links
+    ANOMALIES ||--o{ INCIDENT_ANOMALIES : linked_to
+    ORGANIZATIONS ||--o{ ALERT_POLICIES : configures
+    ALERT_POLICIES ||--o{ ALERT_DESTINATIONS : routes_to
 
     ORGANIZATIONS {
         uuid id PK
         varchar name
         varchar slug UK
+        boolean is_active
         timestamp created_at
         timestamp updated_at
     }
@@ -231,6 +301,40 @@ erDiagram
         uuid user_id FK
         varchar role "Owner | Member"
         timestamp joined_at
+    }
+
+    INVITATIONS {
+        uuid id PK
+        uuid org_id FK
+        varchar email
+        varchar role "Owner | Member"
+        varchar token_hash UK
+        uuid invited_by_user_id FK
+        timestamp expires_at
+        timestamp accepted_at
+        timestamp created_at
+    }
+
+    SESSIONS {
+        uuid id PK
+        uuid user_id FK
+        uuid org_id FK
+        varchar session_token_hash UK
+        varchar ip_address
+        varchar user_agent
+        timestamp expires_at
+        timestamp created_at
+        timestamp last_activity_at
+    }
+
+    TOKENS {
+        uuid id PK
+        uuid user_id FK
+        varchar token_type "email_verify | password_reset"
+        varchar token_hash UK
+        timestamp expires_at
+        timestamp used_at
+        timestamp created_at
     }
 
     API_KEYS {
@@ -259,10 +363,10 @@ erDiagram
         uuid org_id FK
         uuid service_id FK
         varchar metric_name
-        float baseline_mean
-        float baseline_std
+        float baseline_median
+        float baseline_mad
         float observed_value
-        float z_score
+        float modified_z_score
         timestamp detected_at
         varchar status "active | resolved"
     }
@@ -271,6 +375,7 @@ erDiagram
         uuid id PK
         uuid org_id FK
         uuid root_service_id FK
+        uuid assigned_user_id FK
         varchar title
         varchar status "open | acknowledged | resolved"
         varchar severity "critical | high | medium | low"
@@ -282,8 +387,17 @@ erDiagram
         timestamp resolved_at
     }
 
+    INCIDENT_ANOMALIES {
+        uuid id PK
+        uuid org_id FK
+        uuid incident_id FK
+        uuid anomaly_id FK
+        timestamp linked_at
+    }
+
     INCIDENT_EVIDENCE {
         uuid id PK
+        uuid org_id FK
         uuid incident_id FK
         varchar evidence_type "observed_fact | correlated_evidence | ai_hypothesis"
         varchar source "metric | log | trace | graph"
@@ -292,18 +406,43 @@ erDiagram
         timestamp observed_at
     }
 
+    INCIDENT_EVENTS {
+        uuid id PK
+        uuid org_id FK
+        uuid incident_id FK
+        varchar event_type "created | acknowledged | resolved | assigned | comment"
+        text description
+        uuid actor_user_id FK
+        jsonb payload
+        timestamp created_at
+    }
+
+    ALERT_POLICIES {
+        uuid id PK
+        uuid org_id FK
+        varchar name
+        varchar severity_threshold "critical | high | medium | low"
+        uuid destination_id FK
+        boolean is_enabled
+        timestamp created_at
+    }
+
     ALERT_DESTINATIONS {
         uuid id PK
         uuid org_id FK
         varchar type "slack | email"
         jsonb configuration
         boolean is_active
+        timestamp created_at
     }
 ```
 
-### PostgreSQL RLS Policy Example
+### Enforcing Row-Level Security
+RLS is applied and forced on all tenant tables:
 ```sql
+-- Example applied to all tenant-scoped tables:
 ALTER TABLE services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE services FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation_services ON services
     FOR ALL
@@ -313,187 +452,269 @@ CREATE POLICY tenant_isolation_services ON services
 
 ---
 
-## 6. Telemetry Ingestion, Validation & Backpressure
+## 7. Dependency Aggregation & Service Graph Generation
 
-Telemetry is ingested via standard OpenTelemetry Collector without custom vendor agents.
+### Caller vs. Callee Terminology
+To avoid ambiguity, service interactions are strictly defined:
+- **Caller (Upstream Client)**: The service that initiates the network call (`span_kind = CLIENT`). Example: `api-gateway` calling `orders-service`.
+- **Callee (Downstream Server)**: The service that receives and processes the request (`span_kind = SERVER`). Example: `orders-service`.
+- In the dependency graph, directed edges represent call flow: $\text{Caller} \to \text{Callee}$.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant App as Monitored Service (OTel SDK)
-    participant OTel as OpenTelemetry Collector
-    participant Redis as Redis (Rate Limiter / Buffer)
-    participant API as FastAPI Ingest Auth
-    participant CH as ClickHouse Telemetry Store
+### Scheduled Windowed Aggregation Job
+Rather than relying on continuous materialized views, an ARQ background job runs every **1 minute** to compute rollup metrics over 1-minute and 5-minute sliding windows:
+1. **Signal Derivation**: Request count, error count, and latency percentiles (p50, p95, p99) are derived exclusively from `otel_spans`. `otel_metrics` is used only for host/runtime metrics (CPU and memory).
+2. **Quantile State Rollup**: Latency distribution is computed via `quantilesExactWeightedState(0.5, 0.95, 0.99)(duration_ns, 1)`.
+3. **Querying Topology**: When rendering the graph in the UI, `TelemetryQueryService` merges the quantile states using `quantilesExactWeightedMerge(0.95)`.
 
-    App->>OTel: Export OTLP/HTTP or gRPC (Header: x-microinsight-api-key)
-    OTel->>API: HTTP Auth Extension Check Key
-    API->>Redis: Check Key validity & Sliding Window Rate Limit
-    alt Rate Limit Exceeded or Invalid Key
-        Redis-->>API: Limit Exceeded (HTTP 429 / 401)
-        API-->>OTel: Deny
-        OTel-->>App: 429 Too Many Requests (Retry-After header)
-    else Key Valid & Quota Available
-        Redis-->>API: Authorized
-        API-->>OTel: 200 OK (org_id context injected)
-        OTel->>OTel: BatchProcessor + MemoryLimiter (Bounded buffer)
-        OTel->>CH: Batch Insert (Logs, Spans, Metrics)
-    end
+```sql
+-- Scheduled 1-minute job aggregation query
+INSERT INTO service_dependencies_windowed
+SELECT
+    org_id,
+    attributes['caller.service'] AS caller_service,
+    service_name AS callee_service,
+    toStartOfMinute(start_time) AS window_start,
+    count() AS call_count,
+    countIf(status_code = 'ERROR') AS error_count,
+    quantilesExactWeightedState(0.5, 0.95, 0.99)(duration_ns, 1) AS latency_state
+FROM otel_spans
+WHERE start_time >= now() - INTERVAL 2 MINUTE
+  AND start_time < now() - INTERVAL 1 MINUTE
+  AND span_kind = 'SERVER'
+  AND has(attributes, 'caller.service')
+GROUP BY org_id, caller_service, callee_service, window_start;
 ```
 
-### Ingestion Defense Rules:
-1. **Per-Org Ingestion Keys**: Telemetry payloads must supply `x-microinsight-api-key`. Keys are hashed with SHA-256 in the database.
-2. **Cardinality & Payload Caps**:
-   - Max payload size: 5 MB per batch.
-   - Max attributes per log/span: 32 attributes. Oversized attributes are truncated to 512 characters.
-   - High cardinality tags (e.g. user IDs, arbitrary UUIDs) are sanitized into low-cardinality keys.
-3. **Bounded Buffers & Memory Limiter**:
-   - OTel Collector config defines `memory_limiter`: check interval 1s, limit 400 MiB, spike limit 100 MiB.
-   - Drop/backpressure behavior: If buffer saturates, collector returns HTTP 429 to clients, forcing exponential backoff. System memory never grows unbounded.
+---
+
+## 8. Anomaly Detection Engine (v1)
+
+### Baseline Strategy: Median and MAD
+To ensure robustness against extreme outliers during incidents, the anomaly detection engine employs non-parametric median and Median Absolute Deviation (MAD) rather than Gaussian mean/standard deviation.
+
+1. **Evaluation Interval**: Runs every **1 minute** over the most recent completed 5-minute bucket.
+2. **Trailing Window**: Rolling **24-hour trailing window** divided into 5-minute buckets.
+3. **Seasonality**: Diurnal and weekly seasonality modeling (SARIMA, Prophet) is **deferred post-MVP**.
+4. **Minimum Samples**: Requires at least $N_{\text{min}} = 36$ buckets (3 hours of operational data).
+5. **Modified Z-Score Formulation**:
+   For observations $X = \{x_1, x_2, \dots, x_N\}$ in the trailing window:
+   $$\tilde{x} = \text{median}(X)$$
+   $$\text{MAD} = \text{median}(|x_i - \tilde{x}|)$$
+   $$M_i = \frac{0.6745 \cdot (x_i - \tilde{x})}{\max(\text{MAD}, \epsilon)}$$
+   where $\epsilon = 10^{-4}$ prevents division by zero in zero-variance conditions.
+6. **Consecutive-Cycle Confirmation**: An anomaly is triggered only when $|M_i| > 3.5$ for **$K = 2$ consecutive evaluation intervals**.
+7. **Cold-Start Fallback**: If $N < N_{\text{min}}$, static heuristic rules apply:
+   - Span error rate $> 5.0\%$ for 2 consecutive cycles.
+   - p95 latency $> 2000\text{ ms}$ and $> 3 \times$ median for 2 consecutive cycles.
 
 ---
 
-## 7. Service Dependency Graph Generation
+## 9. Root Cause Analysis (RCA v1) & Confidence Formula
 
-Service topology is constructed dynamically from trace spans rather than static configuration.
-
-```mermaid
-flowchart LR
-    SpanClient["Client Span\n(service: 'api-gateway'\nkind: CLIENT\ntarget: 'http://auth/login')"]
-    SpanServer["Server Span\n(service: 'auth-service'\nkind: SERVER\nparent: client_span_id)"]
-
-    SpanClient -.->|"RPC / HTTP Link"| SpanServer
-    SpanServer --> TopologyAggregator["Topology Aggregator\n(Windowed 1-min / 5-min buckets)"]
-    TopologyAggregator --> EdgeRecord["Edge: (api-gateway -> auth-service)\n- Call Volume: 14,200 reqs\n- Error Count: 312 errors\n- p95 Latency: 184ms"]
-    EdgeRecord --> GraphView["Real-Time Dependency Graph in UI"]
-```
-
-### Edge Calculation Rules:
-1. Every time a `CLIENT` span pairs with a `SERVER` span matching `span.parent_span_id == client.span_id`, an edge $(S_{\text{client}} \to S_{\text{server}})$ is created.
-2. When downstream traces lack explicit parent headers (e.g., direct DB queries, Redis calls), synthetic downstream nodes (e.g. `postgres:orders_db`, `redis:cache`) are inferred from semantic attributes (`db.system`, `net.peer.name`).
-3. Metrics computed per edge:
-   - Request rate (RPS)
-   - Error rate percentage ($\text{errors} / \text{total}$)
-   - p95 latency across the selected time range.
-
----
-
-## 8. Anomaly Detection (v1)
-
-The anomaly detection worker operates periodically on rolling windows over ClickHouse telemetry metrics.
-
-### Monitored Dimensions
-1. **HTTP/RPC Latency**: p95 and p99 response duration.
-2. **Error Rate**: Percentage of spans and logs with status `ERROR` or HTTP $5xx$.
-3. **Throughput / Request Volume**: Sudden drop ($> 80\%$ drop indicates network partition or upstream failure) or sudden spike ($> 300\%$ indicates DDoS or retry storms).
-4. **System Resources**: CPU and memory utilization reported via OTel host/container metrics.
-
-### Algorithm (Statistical Z-Score with Rolling Baselines)
-For metric value $x_t$ at timestamp $t$:
-1. Calculate rolling mean $\mu_{24h}$ and rolling standard deviation $\sigma_{24h}$ over identical time-of-day/day-of-week windows (excluding active incident periods).
-2. Compute the Z-Score:
-   $$Z(x_t) = \frac{x_t - \mu_{24h}}{\max(\sigma_{24h}, \epsilon)}$$
-   where $\epsilon$ is a minimum floor to prevent division by zero in zero-variance periods.
-3. Anomaly condition: $|Z(x_t)| > Z_{\text{threshold}}$ (default sensitivity = $3.0$).
-4. **Cold Start & Insufficient History Fallback**: If history is $< 24$ hours, fallback to rule-based static thresholds:
-   - Error rate $> 5.0\%$ for $> 2$ consecutive evaluation cycles.
-   - p95 Latency $> 3 \times$ median baseline or $> 2000\text{ ms}$.
-
----
-
-## 9. Root Cause Analysis (RCA v1) Specification
-
-When an anomaly fires, the RCA Engine executes the following deterministic 6-step investigation:
+### Root Cause Definition
+The root cause is defined as:
+> **The deepest anomalous callee in the directed dependency graph that became anomalous first (earliest anomaly onset timestamp $t_{\text{onset}}$).**
 
 ```mermaid
 flowchart TD
-    Trigger["Anomaly Detected on Service D (Error Rate: 34%)"] --> Step1["1. Identify Incident Scope & Time Window [t0 - 15m, t0 + 5m]"]
-    Step1 --> Step2["2. Build Local Topology Subgraph (Ancestors & Descendants)"]
-    Step2 --> Step3["3. Walk Dependency Graph Upstream to Find Root Anomalous Service"]
-    Step3 --> Step4["4. Extract Correlated Evidence (Traces, Error Logs, Metric Spikes)"]
-    Step4 --> Step5["5. Rank Root Cause Hypotheses & Compute Confidence Score"]
-    Step5 --> Step6["6. Synthesize Diagnosis with Strict Evidence Categorization"]
+    Client["Client Traffic"] --> Gateway["api-gateway (Caller)\n[Onset: 14:02:15 UTC | Error: 12%]"]
+    Gateway --> OrderSvc["order-service (Caller & Callee)\n[Onset: 14:01:45 UTC | Error: 28%]"]
+    OrderSvc --> PaymentSvc["payment-service (Callee)\n[Onset: 14:00:10 UTC | Error: 95%]"]
+    OrderSvc --> InventorySvc["inventory-service (Callee)\n[Healthy | Error: 0%]"]
+
+    classDef anomalous fill:#ff453a22,stroke:#ff453a,stroke-width:2px;
+    classDef rootCause fill:#ff453a44,stroke:#ff453a,stroke-width:3px;
+    classDef healthy fill:#30d15822,stroke:#30d158,stroke-width:2px;
+
+    class Gateway anomalous;
+    class OrderSvc anomalous;
+    class PaymentSvc rootCause;
+    class InventorySvc healthy;
 ```
 
-### Diagnosis Categorization (Strictly Enforced)
-To guarantee data honesty and transparency, all output is partitioned into four distinct categories:
-1. **Observed Facts**: Data points directly observed in raw telemetry without transformation (e.g. `auth-service returned HTTP 500 on 420 requests between 14:10 and 14:15 UTC`).
-2. **Correlated Evidence**: Statistical or temporal co-occurrences (e.g. `PostgreSQL query latency on orders_db increased 450% concurrent with auth-service error spike`).
-3. **Inferred Hypothesis**: System-generated synthesis clearly labeled as **Inference** (e.g. `Hypothesis: Database connection pool exhaustion in orders_db caused cascading timeouts in auth-service and checkout-service`).
-4. **Recommended Remediation**: Actionable engineering steps (e.g. `Inspect active connections in orders_db and check pg_stat_activity for locked transactions`).
+### RCA Confidence Score Formula
+When synthesizing an incident diagnosis, the engine computes a composite confidence score $C \in [0.0, 1.0]$:
 
-If evidence confidence is below threshold ($< 0.40$), the engine outputs **"Further investigation required"** and presents the observed facts without speculating.
+$$\text{Confidence Score} = w_{\text{topo}} \cdot C_{\text{topo}} + w_{\text{temp}} \cdot C_{\text{temp}} + w_{\text{logs}} \cdot C_{\text{logs}} + w_{\text{dev}} \cdot C_{\text{dev}}$$
+
+Weights:
+$$w_{\text{topo}} = 0.35, \quad w_{\text{temp}} = 0.25, \quad w_{\text{logs}} = 0.25, \quad w_{\text{dev}} = 0.15 \quad (\sum w_i = 1.0)$$
+
+#### Inputs Defined:
+1. **$C_{\text{topo}}$ (Topological Depth & Isolation)**:
+   - $1.0$: Candidate is a terminal callee (sink node) with no downstream callees exhibiting anomalies.
+   - $0.7$: Candidate has downstream callees, but none are anomalous.
+   - $0.2$: Downstream callees of the candidate are also anomalous.
+2. **$C_{\text{temp}}$ (Temporal Precedence)**:
+   - Evaluates anomaly onset timestamps $t_{\text{onset}}$:
+     $$C_{\text{temp}} = \begin{cases} 
+     1.0 & \text{if } t_{\text{onset}}(\text{candidate}) \le \min_{v \in \text{affected}} t_{\text{onset}}(v) - 30\text{s} \\
+     0.6 & \text{if candidate onset is within 30s of other services} \\
+     0.1 & \text{if another affected service was anomalous prior to candidate}
+     \end{cases}$$
+3. **$C_{\text{logs}}$ (Error Log Correlation)**:
+   - Fraction of error spans with trace-correlated `ERROR`/`FATAL` logs matching known failure patterns (e.g. `ConnectionRefused`, `Timeout`, `OOMKilled`, `Deadlock`, HTTP 5xx):
+     $$C_{\text{logs}} = \min\left(1.0, \frac{\text{Correlated Error Logs}}{\max(1, \text{Error Spans})}\right)$$
+4. **$C_{\text{dev}}$ (Anomaly Severity Magnitude)**:
+   - Normalized modified Z-score of the primary metric anomaly:
+     $$C_{\text{dev}} = \min\left(1.0, \max\left(0.0, \frac{|M_i| - 3.5}{6.5}\right)\right)$$
+
+#### Diagnostic Thresholds:
+- **$\text{Confidence Score} \ge 0.65$**: High-confidence diagnosis. Output Probable Root Cause.
+- **$0.40 \le \text{Confidence Score} < 0.65$**: Moderate-confidence hypothesis. Tagged as Inferred Hypothesis.
+- **$\text{Confidence Score} < 0.40$**: Insufficient evidence. Output **"Further investigation required"** and list observed facts without speculating.
 
 ---
 
-## 10. Incidents, Grouping & Notification Interfaces
+## 10. Complete API Endpoint Specification
 
-### Incident Lifecycle
-- **Deduplication / Grouping**: Anomalies occurring within 10 minutes across connected services in the dependency graph are aggregated into a single `Incident` rather than triggering multiple independent alerts.
-- **States**: `Open` $\to$ `Acknowledged` $\to$ `Resolved` (with support for `Reopen`).
-- **Assignment**: Team members can be assigned ownership directly from the UI.
+All endpoints except pre-auth and OTLP ingestion require an authenticated session cookie (`microinsight_session`).
 
-### Notification Architecture (Mockable Interface)
-Notifications are designed behind an abstract Python interface to allow unit testing and local development without external credentials:
+### 1. Ingestion Gateway (OTLP/HTTP - Public with API Key)
+- `POST /v1/traces` - Ingest OTLP spans (Header: `x-microinsight-api-key`)
+- `POST /v1/metrics` - Ingest OTLP resource metrics (Header: `x-microinsight-api-key`)
+- `POST /v1/logs` - Ingest OTLP logs (Header: `x-microinsight-api-key`)
 
-```python
-from abc import ABC, abstractmethod
-from pydantic import BaseModel
+### 2. Authentication & Sessions (Pre-Auth / User Context)
+- `POST /api/v1/auth/register` - Create user and default organization
+- `POST /api/v1/auth/verify-email` - Confirm email via verification token
+- `POST /api/v1/auth/login` - Authenticate with email/password; returns httpOnly session cookie
+- `POST /api/v1/auth/logout` - Invalidate session in Redis and PostgreSQL
+- `POST /api/v1/auth/password-reset-request` - Send password reset email
+- `POST /api/v1/auth/password-reset-confirm` - Reset password with token
+- `GET /api/v1/auth/me` - Get current authenticated user and active org membership
+- `GET /api/v1/auth/sessions` - List active user sessions
+- `DELETE /api/v1/auth/sessions/{id}` - Revoke a specific session
 
-class IncidentAlertPayload(BaseModel):
-    org_id: str
-    incident_id: str
-    title: str
-    severity: str
-    root_service: str
-    confidence_score: float
-    summary: str
+### 3. Organizations & Membership (Tenant Context)
+- `GET /api/v1/orgs/current` - Get active organization details
+- `PATCH /api/v1/orgs/current` - Update organization name/slug (Owner role)
+- `GET /api/v1/orgs/members` - List organization members
+- `POST /api/v1/orgs/invites` - Invite new member (Owner role)
+- `DELETE /api/v1/orgs/invites/{id}` - Revoke invitation (Owner role)
+- `POST /api/v1/orgs/invites/{token}/accept` - Accept invitation and join organization
 
-class NotificationProvider(ABC):
-    @abstractmethod
-    async def send_incident_alert(self, destination: dict, payload: IncidentAlertPayload) -> bool:
-        pass
+### 4. Ingestion API Keys
+- `GET /api/v1/api-keys` - List API keys (prefix, name, last used)
+- `POST /api/v1/api-keys` - Generate new API key (returns raw key once, Owner role)
+- `DELETE /api/v1/api-keys/{id}` - Revoke API key (Owner role)
+
+### 5. Services & Topology
+- `GET /api/v1/services` - List services with health status and last seen timestamp
+- `GET /api/v1/services/{id}` - Service details and current metrics
+- `GET /api/v1/services/topology` - Dependency graph (nodes, directed edges, call volume, error rate, p95)
+
+### 6. Telemetry Explorer (Mediated by TelemetryQueryService)
+- `GET /api/v1/telemetry/spans` - Search spans with filters (service, trace_id, status, time range)
+- `GET /api/v1/telemetry/spans/{trace_id}` - Full trace waterfall
+- `GET /api/v1/telemetry/logs` - Search logs (service, severity, text query, time range)
+- `GET /api/v1/telemetry/metrics` - Fetch resource metrics (CPU, memory)
+
+### 7. Anomalies & Incidents
+- `GET /api/v1/anomalies` - List detected anomalies
+- `GET /api/v1/incidents` - List incidents (status, severity, time range)
+- `GET /api/v1/incidents/{id}` - Incident details, RCA diagnosis, and evidence list
+- `PATCH /api/v1/incidents/{id}/status` - Acknowledge, resolve, or reopen incident
+- `PATCH /api/v1/incidents/{id}/assign` - Assign incident to team member
+- `GET /api/v1/incidents/{id}/timeline` - Fetch audit log of incident events
+
+### 8. Alerts & Notifications
+- `GET /api/v1/alerts/destinations` - List configured alert destinations (Slack, Email)
+- `POST /api/v1/alerts/destinations` - Create alert destination (Owner role)
+- `DELETE /api/v1/alerts/destinations/{id}` - Remove destination (Owner role)
+- `POST /api/v1/alerts/test` - Dispatch test alert to verify webhook/email
+
+### 9. Health & Diagnostics
+- `GET /healthz` - Liveness probe
+- `GET /readyz` - Readiness probe (checks PostgreSQL, ClickHouse, and Redis connectivity)
+
+---
+
+## 11. Repository Structure
+
 ```
-Implementations:
-- `SlackWebhookProvider`: Formats payload into Slack Block Kit cards.
-- `EmailNotificationProvider`: Sends transactional alerts via SMTP / SendGrid.
-- `MockNotificationProvider`: Logs notification payloads to stdout and test inspection queues; active in tests and dev environments.
+MicroInsight/
+├── Makefile                     # make up, make down, make test
+├── docker-compose.yml           # PostgreSQL, ClickHouse, Redis, Ingest, App, Web
+├── .env.example                 # Documented template for all required variables
+├── .gitignore                   # Excludes .env, build outputs, node_modules, caches
+├── PROJECT_STATUS.md            # Living source of truth for task completion & eval metrics
+├── docs/
+│   ├── BRIEF.md                 # Product and engineering requirements
+│   ├── DESIGN.md                # UI/UX design tokens and screen specifications
+│   ├── ARCHITECTURE.md          # System architecture, schemas, and algorithms (this doc)
+│   └── RCA.md                   # Formal mathematical specification of RCA engine
+├── backend/
+│   ├── Dockerfile
+│   ├── pyproject.toml           # Pinned backend dependencies
+│   ├── alembic.ini
+│   ├── alembic/                 # PostgreSQL schema migrations
+│   │   └── versions/
+│   └── app/
+│       ├── main.py              # FastAPI application entrypoint
+│       ├── config.py            # Environment configuration via Pydantic Settings
+│       ├── core/
+│       │   ├── security.py      # Argon2 password hashing and session tokens
+│       │   └── database.py      # Async SQLAlchemy engine with RLS session manager
+│       ├── models/              # SQLAlchemy ORM models
+│       ├── schemas/             # Pydantic v2 validation models
+│       ├── api/                 # Route controllers (auth, orgs, services, incidents)
+│       ├── ingest/              # OTLP/HTTP Ingest Gateway & server-side org_id stamper
+│       ├── query/
+│       │   └── telemetry.py     # TelemetryQueryService (strict org_id parameterization)
+│       └── notifications/       # Mockable Slack/Email alert dispatcher
+├── ai-engine/
+│   ├── Dockerfile
+│   ├── pyproject.toml
+│   └── engine/
+│       ├── worker.py            # ARQ background worker entrypoint
+│       ├── topology.py          # Scheduled dependency graph window aggregation
+│       ├── anomaly.py           # Median/MAD baseline and modified Z-score detection
+│       └── rca.py               # Dependency graph traversal and confidence calculator
+├── frontend/
+│   ├── Dockerfile
+│   ├── package.json             # Next.js 15, Tailwind, shadcn/ui dependencies
+│   ├── tsconfig.json
+│   ├── tailwind.config.ts       # Central design tokens from docs/DESIGN.md
+│   └── src/
+│       ├── app/                 # Next.js App Router pages
+│       ├── components/          # UI components (shell, cards, charts, topology)
+│       ├── hooks/               # TanStack Query data fetching hooks
+│       └── lib/                 # Typed API client with sample data indicators
+├── infra/
+│   ├── clickhouse/
+│   │   └── init_db.sql          # ClickHouse DDL & user permission scripts
+│   ├── postgres/
+│   │   └── init_rls.sql         # Role creation & RLS initialization scripts
+│   └── otel-collector/
+│       └── config.yaml          # Standard OTel Collector configuration
+└── tests/
+    ├── conftest.py              # Pytest fixtures and test database containers
+    ├── test_auth.py             # Registration, login, sessions, password reset
+    ├── test_postgres_rls.py     # Multi-tenant cross-tenant read/write isolation
+    ├── test_clickhouse_tenancy.py # ClickHouse org_id isolation verification
+    ├── test_ingest_gateway.py   # Ingest authentication, rate limits, org_id stamping
+    ├── test_anomaly_detection.py# Synthetic series verification of Median/MAD
+    ├── test_rca_engine.py       # Known graph fault injection & confidence verification
+    └── evaluation/              # Fault-injection benchmark suite against demo microservices
+```
 
 ---
 
-## 11. Evaluation & Fault-Injection Harness
+## 12. Architectural Assumptions & Risk Mitigations
 
-To ensure credibility, MicroInsight does not make unmeasured claims regarding anomaly detection and RCA performance.
+### Assumptions
+1. **OTLP Standard Adherence**: Client microservices emit telemetry complying with OpenTelemetry HTTP Semantic Conventions.
+2. **Synchronized Clocks**: System clocks across client nodes and MicroInsight infrastructure are synchronized via NTP *(expected drift $< 500\text{ms})$*.
+3. **UTC Timestamps**: All telemetry timestamps are stored and processed in UTC.
+4. **Single Region / Modular Monolith**: MicroInsight runs as a modular monolith deployed in a single region for MVP.
 
-### Fault Injection Suite
-A dedicated test harness injects synthetic faults into an instrumented microservices environment (based on the OpenTelemetry Demo):
-1. **Fault 1: Upstream Database Slowdown** (Injected $2000\text{ms}$ delay in database queries).
-2. **Fault 2: Crashing / Panic Service** (Inject fatal unhandled exception / HTTP 500 in auth-service).
-3. **Fault 3: Memory Leak / Resource Exhaustion** (Progressive memory allocation leading to OOM-kill).
-4. **Fault 4: Cascading Latency Spike** (Inject downstream latency to verify RCA attributes root cause to the origin, not downstream victims).
+### Risks and Mitigations
 
-### Measured Metrics Recorded in `PROJECT_STATUS.md`:
-* **Detection Latency**: Time from fault injection to anomaly trigger (target: $< 60$ seconds).
-* **Anomaly Detection Precision & Recall**: False positive rate on normal traffic vs true positive rate under injected faults.
-* **RCA Top-1 Accuracy**: Does the RCA engine rank the true faulty service as the #1 candidate?
-* **RCA Top-3 Accuracy**: Is the true root cause within the top-3 ranked hypotheses?
-
----
-
-## 12. Security Architecture
-
-1. **Authentication**: Argon2id password hashing with salt. Short-lived signed JWT session tokens stored in secure, `httpOnly`, `SameSite=Lax` cookies.
-2. **Authorization**: Explicit role checks (`Owner`, `Member`) on administrative endpoints. Resource ID checks (`WHERE org_id = current_org_id`) on all read/write endpoints.
-3. **PostgreSQL Row-Level Security (RLS)**: Enforces tenant isolation at the database connection level.
-4. **XSS & Log Safety**: All logs and trace payloads rendered in the UI are sanitized and treated as untrusted text strings to prevent stored XSS.
-5. **No Hardcoded Secrets**: Secrets are loaded strictly via `.env` files. `.env.example` is maintained with mock values.
-
----
-
-## 13. UI Architecture & Design System Alignment
-
-The frontend adheres to `docs/DESIGN.md`:
-- **Tokens**: Semantic CSS variables configured in Tailwind theme (`bg`, `surface`, `accent`, `text`, `status`).
-- **Typography**: Geist Sans + Geist Mono with tabular numbers (`tabular-nums`) for all performance metrics.
-- **Glass Usage**: Translucent backdrop-blur reserved solely for floating toolbars, Cmd+K command palette, and modal overlays. Cards and tables remain opaque for high legibility.
-- **Data Honesty**: A persistent badge "Sample data" is displayed whenever telemetry is sourced from synthetic or mock providers.
+| Risk | Impact | Mitigation Strategy |
+| :--- | :--- | :--- |
+| **ClickHouse Small Batch Amplification** | Degradation of ClickHouse merge tree performance if clients send frequent tiny payloads. | Ingest gateway buffers incoming spans in memory and flushes in batches of $\ge 5,000$ rows or every 2 seconds. |
+| **High-Cardinality Attribute Explosion** | Memory exhaustion or disk bloat from untrusted span attributes. | Gateway enforces strict attribute limits: max 32 attributes per item, max 512 bytes per value. Drops nested JSON objects. |
+| **Cascading Incident Storms** | A single database outage triggers dozens of simultaneous incidents across callers. | Incident grouping engine correlates anomalies sharing connected edges in the dependency graph into a single Incident. |
+| **Cold-Start Outlier Poisoning** | Insufficient metric history producing high false positive rates. | Minimum threshold of 36 sample buckets ($3\text{ hours}$) required before statistical baseline activates. Static rule fallback applies during warmup. |
+| **Tenant Data Leakage** | Compromised user or SQL injection exposing cross-tenant telemetry. | Three-tier isolation: Server-side gateway stamping, mandatory parameterized query service (no raw SQL), and PostgreSQL `FORCE ROW LEVEL SECURITY`. |
