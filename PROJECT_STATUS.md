@@ -5,16 +5,16 @@
 
 ## Completed (implemented AND tested)
 - **Architecture Specification (`docs/ARCHITECTURE.md`)**:
-  - Defined system overview and non-negotiable core principles.
-  - Specified OTLP/HTTP ingest gateway with API key validation (Redis token bucket) and server-side `org_id` stamping (overwriting client attributes). MVP is HTTP only.
-  - Specified ClickHouse tenant isolation with dedicated `TelemetryQueryService`, parameterization without raw SQL in handlers, read-only query user, and cross-tenant tests.
-  - Fixed PostgreSQL RLS with `FORCE ROW LEVEL SECURITY`, `org_id` on all tenant tables (including `incident_evidence`), non-owner runtime role (`microinsight_app`), and explicit session context handling for pre-auth lookups and background workers.
-  - Redesigned dependency aggregation as a scheduled windowed job using quantile states (`quantilesExactWeightedState`), deriving request volume/errors/latency from spans, and reserving metrics exclusively for system resources (CPU, memory).
-  - Standardized anomaly baseline on trailing 24h window, Median/MAD formulation, minimum samples ($N_{\text{min}}=36$), consecutive-cycle confirmation ($K=2$), 1-minute evaluation interval, with seasonality deferred post-MVP.
-  - Formulated Caller/Callee terminology, defined root cause as the deepest anomalous callee that became anomalous first, and provided complete mathematical confidence score formula with explicit inputs.
-  - Documented server-side sessions, complete API endpoint catalog, full repository structure, architectural assumptions, and risk mitigations.
-  - Added missing database tables: `invitations`, `tokens`, `sessions`, `incident_events`, `incident_anomalies`, `alert_policies`, and assigned user references.
-  - Selected and pinned ARQ as the async task queue, pinned verified stable versions, and marked unbenchmarked figures as `(expected; unverified until benchmarked)`.
+  - Looked up verified current stable versions from official registries (pip, npm, Docker Hub); re-evaluated Tailwind v4 CSS-first `@theme` integration with current shadcn/ui.
+  - Specified OTLP/HTTP ingest gateway with API key validation, buffered in-memory ring buffer (documented $\le 2\text{s}$ / 5,000-item loss window), 20MB decompressed size cap (anti-zip-bomb), sensitive data regex redaction, and server-side `org_id` stamping. MVP is HTTP only.
+  - Specified ClickHouse tenant isolation with dedicated `TelemetryQueryService`, parameterized queries without raw SQL in handlers, role-based accounts (`microinsight_ingest`, `microinsight_app`), and automated cross-tenant tests.
+  - Formulated PostgreSQL RLS with explicit table classification (tenant-scoped vs. exempt), `FORCE ROW LEVEL SECURITY`, non-owner runtime role (`microinsight_app`), `SECURITY DEFINER` functions (`lookup_api_key_org`, `accept_invitation`, `enumerate_active_orgs`), and transaction-scoped `SELECT set_config('app.current_org_id', ..., true)`.
+  - Redesigned dependency aggregation as a 1-minute scheduled windowed job: derived caller/callee from `SERVER.parent_span_id = CLIENT.span_id` within traces, restored DB/cache node inference from `db.system` / peer attributes, used `SimpleAggregateFunction` for counts, added 2-minute late-span lookback, and used lightweight `quantileTDigest`.
+  - Standardized anomaly baseline: 1-minute discrete evaluation buckets, trailing 24h window (excluding active incident periods), Median/MAD formulation, volume and magnitude gates, OLS linear regression trend rule for memory leaks, and cold-start fallback.
+  - Articulated Caller/Callee terminology, defined root cause as the deepest anomalous callee that became anomalous first, set detection latency target (90–180s), and formulated confidence score with bucket-based temporal units ($C_{\text{temp}}$). Documented caller-to-callee failure propagation limitation and mitigation.
+  - Defined server-side sessions (Redis fast path + PostgreSQL durable store), CSRF Double Submit Cookie, and login rate limiting (5 attempts / 15 min).
+  - Added complete API endpoint catalog including `/overview/series`, alert policies CRUD, anomaly settings, manual service registration, and onboarding ingestion checks.
+  - Documented complete repository layout, assumptions, risk mitigation matrix, and capacity targets. All unbenchmarked numbers labeled as expected.
 
 ## In progress
 - (none yet)
