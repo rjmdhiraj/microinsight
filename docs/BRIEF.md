@@ -51,7 +51,7 @@ Design the data model so these can be added later without rewrites (for example,
 When an anomaly fires:
 1. Identify the affected service and when the anomaly started.
 2. Pull related metrics, logs and trace IDs from stored data for that time window.
-3. Walk the dependency graph. Find the earliest, most upstream anomalous service.
+3. Walk the dependency graph callee-first. Find the deepest anomalous callee that became anomalous first.
 4. Identify downstream affected services.
 5. Rank candidate root causes.
 6. Produce a diagnosis containing:

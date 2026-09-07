@@ -30,14 +30,14 @@ flowchart TD
     subgraph IngestTier["Ingest Gateway (FastAPI - HTTP Only)"]
         IngestGW["OTLP/HTTP Ingest Gateway\n(/v1/traces, /v1/metrics, /v1/logs)"]
         KeyValidator["API Key Validator & Rate Limiter\n(Redis Token Bucket + 300s TTL Cache)"]
-        Redactor["Sensitive Data Redactor\n(Luhn PAN check, db.statement param sanitization, secrets)"]
+        Redactor["Sensitive Data Redactor\n(Issuer-prefixed Luhn PAN, key scrubbing, query sanitization)"]
         Truncator["Payload Truncator & Org Stamper\n(Redact-before-truncate, stamps server-side org_id)"]
-        RingBuffer["Bounded In-Memory Ring Buffer\n(Cap: 5,000 items OR 64MB OR 2s flush)"]
+        RingBuffer["Bounded In-Memory Ring Buffer\n(Cap: 5,000 items OR 64MB OR 2s flush\nRejection: 429 + Retry-After: 5)"]
     end
 
     subgraph StorageTier["Storage Tier"]
         PG[("PostgreSQL 16.16-Alpine\n(App Data, Orgs, Users, Sessions,\nIncidents, FORCE RLS Enabled)")]
-        CH[("ClickHouse 24.8-LTS\n(Logs, Spans, Resource Metrics,\nRollups & ReplacingMergeTree)")]
+        CH[("ClickHouse 24.8-LTS\n(Logs, Spans, Resource Metrics,\nReplacingMergeTree Rollups)")]
         RedisDB[("Redis 7.4.12-Alpine\n(Rate Limits, Sessions, ARQ Queue)")]
     end
 
@@ -50,11 +50,11 @@ flowchart TD
     subgraph IntelligenceTier["Intelligence Tier (Python ARQ Workers)"]
         DepJob["Dependency Aggregation Job\n(1-min idempotent recompute into ReplacingMergeTree)"]
         AnomalyWorker["Anomaly Detector\n(Median/MAD Trailing Baseline + Gates + Edge Anomaly)"]
-        RCAWorker["RCA Synthesizer\n(Rule-Based Callee Traversal + Heuristic Confidence Scoring)"]
+        RCAWorker["RCA Synthesizer\n(Callee-First Traversal + Heuristic Confidence Scoring)"]
     end
 
     subgraph FrontendApp["Frontend Tier"]
-        WebUI["Next.js 15.2 / React 19.3 / Tailwind v4.3\n(shadcn/ui CSS-first @theme)"]
+        WebUI["Next.js / React / Tailwind v4\n(shadcn/ui CSS-first @theme)"]
     end
 
     ClientApplications -->|"OTLP/HTTP (Header: x-microinsight-api-key)"| IngestGW
@@ -65,8 +65,8 @@ flowchart TD
     Truncator --> RingBuffer
     RingBuffer -->|"Bulk HTTP Writes (microinsight_ingest)"| CH
 
-    DepJob <-->|"Query otel_spans & write service_dependencies_windowed (microinsight_worker)"| CH
-    AnomalyWorker <-->|"Query Metrics & Dependencies (microinsight_worker)"| CH
+    DepJob <-->|"Query otel_spans & write rollups (microinsight_worker)"| CH
+    AnomalyWorker <-->|"Query Metrics & Rollups via TelemetryQuery (microinsight_worker)"| CH
     AnomalyWorker -->|"Persist Anomalies (Scoped RLS Session)"| PG
     AnomalyWorker -->|"Enqueue RCA Investigation Job"| RedisDB
 
@@ -84,70 +84,37 @@ flowchart TD
 
 ---
 
-## 3. Technology Stack & Pinned Version Registry
+## 3. Technology Stack & Target Baseline
 
-### Registry Lookups & Verifications
-Versions are looked up directly from official package registries (PyPI, npm, Docker Hub):
-
-```bash
-# npm view commands:
-npm view next version            # -> 16.4.6 (Next.js 15 LTS baseline: 15.2.0)
-npm view react version           # -> 19.3.1
-npm view tailwindcss version      # -> 4.3.5
-npm view shadcn version          # -> 4.23.0
-npm view @tanstack/react-query   # -> 5.108.0
-npm view recharts version        # -> 3.11.0
-npm view framer-motion version   # -> 14.14.0
-
-# python -m pip index versions commands:
-pip index versions fastapi            # -> 0.163.2
-pip index versions pydantic           # -> 2.14.3
-pip index versions sqlalchemy         # -> 2.1.9 (2.0.x LTS: 2.0.38)
-pip index versions alembic            # -> 1.20.1
-pip index versions asyncpg            # -> 0.32.0
-pip index versions clickhouse-connect # -> 1.13.0
-pip index versions redis              # -> 8.1.0
-pip index versions arq                # -> 0.28.0
-pip index versions pandas             # -> 3.1.1
-pip index versions scikit-learn       # -> 1.9.1
-
-# Docker Hub Registry tags:
-# library/postgres: 16.16-alpine
-# clickhouse/clickhouse-server: 24.8 (Official LTS)
-# library/redis: 7.4.12-alpine
-# otel/opentelemetry-collector-contrib: 0.165.0
-```
-
-*Note on Dependency Auditing*: `pip-audit` and `npm audit` will be integrated and run immediately in the scaffold task once lockfiles are generated.
+Exact dependency versions will be resolved and pinned during **Task 2 (Repo scaffold + docker-compose + health checks)** and recorded in `docs/VERSIONS.md` alongside lockfile security auditing (`pip-audit` and `npm audit`). For architectural planning, the target baseline stack is:
 
 ### Tailwind v4 with shadcn/ui Integration
-The shadcn CLI (`v4.23.0`) natively supports Tailwind CSS v4:
+The shadcn CLI natively supports Tailwind CSS v4:
 - **CSS-First Configuration**: Deprecates `tailwind.config.ts`. Configuration is managed via `@import "tailwindcss";` and `@theme` directives directly in `src/app/globals.css`.
 - **Direct Token Mapping**: Design tokens from `docs/DESIGN.md` (colors, radii, spacing) are mapped directly into `@theme { --color-bg: ...; --color-surface: ...; }`, supporting light/dark modes and WCAG 2.2 AA contrast natively.
 
-### Resolved Single Pinned Versions
+### Target Baseline Stack
 
-| Component | Pinned Version | Justification |
+| Component | Target Baseline | Justification |
 | :--- | :--- | :--- |
 | **Backend Runtime** | Python `3.12` | Production LTS standard with high-speed async runtime. |
-| **Frontend Runtime** | Node.js `22.14.0` (LTS) | Current Active LTS node runtime for React 19 / Next.js. |
-| **Backend Web Framework** | FastAPI `0.163.2` | High-throughput asynchronous routing and OpenAPI documentation. |
-| **Request Validation** | Pydantic `2.14.3` | High-speed Rust-core validation for untrusted telemetry. |
-| **Relational ORM** | SQLAlchemy `2.0.38` | Asynchronous connection pooling and query construction. |
-| **Database Migrations** | Alembic `1.20.1` | Transactional schema migration framework. |
-| **PostgreSQL Driver** | asyncpg `0.32.0` | High-performance asynchronous binary PostgreSQL client. |
-| **Application Database** | PostgreSQL `16.16-alpine` | ACID consistency, transactional integrity, `FORCE ROW LEVEL SECURITY`. |
-| **Telemetry Database** | ClickHouse `24.8` (LTS) | Columnar engine for spans, logs, metrics, and rollup tables. |
-| **ClickHouse Client** | clickhouse-connect `1.13.0` | Native vectorized Python client supporting parameterized queries. |
-| **Cache & Ingestion Buffer** | Redis `7.4.12-alpine` | High-speed in-memory rate limiting and queue storage. |
-| **Redis Client** | redis-py `8.1.0` | Async Python Redis driver. |
-| **Task Queue** | ARQ `0.28.0` | Lightweight asyncio task queue built on Redis. |
-| **Frontend Framework** | Next.js `15.2.0` | React Server Components, App Router, streaming UI. |
-| **UI Library** | React `19.3.1` | Concurrent rendering engine. |
-| **CSS & Components** | Tailwind CSS `4.3.5`, shadcn `4.23.0` | CSS-first `@theme` design tokens matching `docs/DESIGN.md`. |
-| **State & Charts** | TanStack Query `5.108.0`, Recharts `3.11.0` | Client caching and interactive telemetry charts. |
-| **Motion** | Framer Motion `14.14.0` | Spring-based reduced-motion animations. |
-| **Telemetry Collector** | OTel Collector Contrib `0.165.0` | Standard OTLP ingestion pipeline. |
+| **Frontend Runtime** | Node.js `22` (LTS) | Current Active LTS node runtime for React 19 / Next.js. |
+| **Backend Web Framework** | FastAPI | High-throughput asynchronous routing and OpenAPI documentation. |
+| **Request Validation** | Pydantic v2 | High-speed Rust-core validation for untrusted telemetry. |
+| **Relational ORM** | SQLAlchemy 2.0 (Async) | Asynchronous connection pooling and query construction. |
+| **Database Migrations** | Alembic | Transactional schema migration framework. |
+| **PostgreSQL Driver** | asyncpg | High-performance asynchronous binary PostgreSQL client. |
+| **Application Database** | PostgreSQL 16 (Alpine) | ACID consistency, transactional integrity, `FORCE ROW LEVEL SECURITY`. |
+| **Telemetry Database** | ClickHouse 24.8 (LTS) | Columnar engine for spans, logs, metrics, and rollup tables. |
+| **ClickHouse Client** | clickhouse-connect | Native vectorized Python client supporting parameterized queries. |
+| **Cache & Ingestion Buffer** | Redis 7.4 (Alpine) | High-speed in-memory rate limiting and queue storage. |
+| **Task Queue** | ARQ | Lightweight asyncio task queue built on Redis. |
+| **Frontend Framework** | Next.js 15 (App Router) | React Server Components, App Router, streaming UI. |
+| **UI Library** | React 19 | Concurrent rendering engine. |
+| **CSS & Components** | Tailwind CSS v4, shadcn/ui | CSS-first `@theme` design tokens matching `docs/DESIGN.md`. |
+| **State & Charts** | TanStack Query v5, Recharts | Client caching and interactive telemetry charts. |
+| **Motion** | Framer Motion | Spring-based reduced-motion animations. |
+| **Telemetry Collector** | OTel Collector Contrib | Standard OTLP ingestion pipeline. |
 
 ---
 
@@ -160,7 +127,8 @@ To strictly isolate analytical workloads and prevent accidental data tampering, 
 3. `microinsight_worker`: `SELECT` privileges on `otel_spans` and `otel_metrics`; `INSERT` and `SELECT` privileges on rollup tables (`service_dependencies_windowed`, `service_metrics_1m`).
 4. `microinsight_admin`: Full DDL privileges, utilized solely during schema initialization and migrations.
 
-### ClickHouse Schemas
+### ClickHouse Schemas & Time-Leading Sort Keys
+Primary sort keys lead with `(org_id, timestamp/start_time, ...)` to ensure that time-bounded analytical scans prune granules immediately.
 
 ```sql
 -- Database: microinsight_telemetry
@@ -168,16 +136,16 @@ To strictly isolate analytical workloads and prevent accidental data tampering, 
 -- 1. Spans Table (Source of truth for requests, errors, and latency)
 CREATE TABLE IF NOT EXISTS otel_spans (
     org_id UUID,
+    start_time DateTime64(9, 'UTC'),
     service_name LowCardinality(String),
+    status_code LowCardinality(String), -- UNSET, OK, ERROR
     trace_id String,
     span_id String,
     parent_span_id String,
     span_name LowCardinality(String),
     span_kind LowCardinality(String), -- SERVER, CLIENT, INTERNAL, PRODUCER, CONSUMER
-    start_time DateTime64(9, 'UTC'),
     end_time DateTime64(9, 'UTC'),
     duration_ns UInt64,
-    status_code LowCardinality(String), -- UNSET, OK, ERROR
     status_message String,
     attributes Map(LowCardinality(String), String),
     events Nested(
@@ -188,18 +156,18 @@ CREATE TABLE IF NOT EXISTS otel_spans (
     INDEX idx_trace_id trace_id TYPE bloom_filter(0.01) GRANULARITY 1
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(start_time)
-ORDER BY (org_id, service_name, status_code, start_time)
+ORDER BY (org_id, start_time, service_name, status_code)
 TTL start_time + INTERVAL 30 DAY;
 
 -- 2. Logs Table
 CREATE TABLE IF NOT EXISTS otel_logs (
     org_id UUID,
-    service_name LowCardinality(String),
     timestamp DateTime64(9, 'UTC'),
+    service_name LowCardinality(String),
+    severity_number UInt8,
     observed_timestamp DateTime64(9, 'UTC'),
     trace_id String,
     span_id String,
-    severity_number UInt8,
     severity_text LowCardinality(String),
     body String,
     attributes Map(LowCardinality(String), String),
@@ -208,49 +176,78 @@ CREATE TABLE IF NOT EXISTS otel_logs (
     INDEX idx_body body TYPE tokenbf_v1(30720, 2, 0) GRANULARITY 1
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(timestamp)
-ORDER BY (org_id, service_name, severity_number, timestamp)
+ORDER BY (org_id, timestamp, service_name, severity_number)
 TTL timestamp + INTERVAL 30 DAY;
 
 -- 3. Metrics Table (EXCLUSIVELY for system resources: CPU, Memory)
 CREATE TABLE IF NOT EXISTS otel_metrics (
     org_id UUID,
-    service_name LowCardinality(String),
-    metric_name LowCardinality(String), -- e.g. system.cpu.utilization, system.memory.usage
     timestamp DateTime64(3, 'UTC'),
+    metric_name LowCardinality(String), -- e.g. system.cpu.utilization, system.memory.usage
+    service_name LowCardinality(String),
     value Float64,
     attributes Map(LowCardinality(String), String)
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(timestamp)
-ORDER BY (org_id, metric_name, service_name, timestamp)
+ORDER BY (org_id, timestamp, metric_name, service_name)
 TTL timestamp + INTERVAL 30 DAY;
 
 -- 4. Service 1-Minute Metrics Rollup Table
 CREATE TABLE IF NOT EXISTS service_metrics_1m (
     org_id UUID,
-    service_name LowCardinality(String),
     window_start DateTime,
-    request_count SimpleAggregateFunction(sum, UInt64),
-    error_count SimpleAggregateFunction(sum, UInt64),
+    service_name LowCardinality(String),
+    request_count UInt64,
+    error_count UInt64,
     latency_tdigest AggregateFunction(quantilesTDigest(0.5, 0.95, 0.99), UInt64),
     updated_at DateTime DEFAULT now()
 ) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMM(window_start)
-ORDER BY (org_id, window_start, service_name);
+ORDER BY (org_id, window_start, service_name)
+TTL window_start + INTERVAL 90 DAY;
 
 -- 5. Windowed Dependency Rollup Table (ReplacingMergeTree for Idempotence)
 CREATE TABLE IF NOT EXISTS service_dependencies_windowed (
     org_id UUID,
+    window_start DateTime,
     caller_service LowCardinality(String),
     callee_service LowCardinality(String),
-    window_start DateTime,
-    call_count SimpleAggregateFunction(sum, UInt64),
-    error_count SimpleAggregateFunction(sum, UInt64),
+    call_count UInt64,
+    error_count UInt64,
     latency_tdigest AggregateFunction(quantilesTDigest(0.5, 0.95, 0.99), UInt64),
     updated_at DateTime DEFAULT now()
 ) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMM(window_start)
-ORDER BY (org_id, window_start, caller_service, callee_service);
+ORDER BY (org_id, window_start, caller_service, callee_service)
+TTL window_start + INTERVAL 90 DAY;
 ```
+
+### Trace Lookup Time-Hint Requirement
+Because primary sort keys lead with `start_time` and `trace_id` is indexed via bloom filter rather than being the primary key, trace detail lookups (`GET /api/v1/telemetry/spans/{trace_id}`) **require a time hint** (e.g. `start_time` and `end_time`, defaulting to $[now() - 24h, now()]$). This restricts the query to matching monthly partitions and granules, preventing full-table scans across 30 days of telemetry.
+
+### Rollup Reading Rules: FINAL vs. argMax
+Because `ReplacingMergeTree(updated_at)` replaces rows asynchronously during background merges, queries reading from `service_metrics_1m` or `service_dependencies_windowed` must use one of two reading rules:
+1. **Narrow Window Lookups ($< 24\text{ hours}$)**: Append the `FINAL` modifier:
+   ```sql
+   SELECT window_start, service_name, request_count, error_count,
+          quantilesTDigestMerge(0.5, 0.95, 0.99)(latency_tdigest) AS latency_p50_p95_p99
+   FROM service_metrics_1m FINAL
+   WHERE org_id = {org_id:UUID}
+     AND window_start >= {start_time:DateTime}
+     AND window_start < {end_time:DateTime};
+   ```
+2. **Broad Multi-Day Aggregations**: Omit `FINAL` to avoid merge overhead and select latest values via `argMax`:
+   ```sql
+   SELECT window_start, service_name,
+          argMax(request_count, updated_at) AS request_count,
+          argMax(error_count, updated_at) AS error_count,
+          quantilesTDigestMerge(0.5, 0.95, 0.99)(argMax(latency_tdigest, updated_at)) AS latency_p50_p95_p99
+   FROM service_metrics_1m
+   WHERE org_id = {org_id:UUID}
+     AND window_start >= {start_time:DateTime}
+     AND window_start < {end_time:DateTime}
+   GROUP BY window_start, service_name;
+   ```
 
 ---
 
@@ -264,18 +261,23 @@ The ingestion tier accepts standard OTLP/HTTP payloads (`POST /v1/traces`, `POST
   - **Byte Cap**: 64 MB
   - **Time Flush**: Every 2 seconds
 - If either the item cap or byte cap is reached, an immediate bulk write is dispatched to ClickHouse.
+- **Buffer-Full Backpressure Behavior**: If the ring buffer fills and ClickHouse write latencies block the flush task, the gateway immediately rejects incoming requests with **`HTTP 429 Too Many Requests`** and a **`Retry-After: 5`** response header. This sheds load and forces client OTel SDKs to buffer locally. Telemetry never grows unbounded in gateway memory.
 - **Documented Loss Window**: In the event of an ungraceful container termination (SIGKILL/OOM), telemetry in the buffer during the preceding **$\le 2$ seconds** (or $\le 64\text{ MB}$) may be lost. For observability workloads, this is standard trade-off behavior.
 - **API Key Caching**: Validated API keys are cached in Redis under `apikey:{key_hash}` with a **300-second (5-minute) TTL**. Revocation explicitly purges the Redis key immediately.
 - **Anti-Decompression Bomb**: Incoming compressed HTTP payloads are capped at 5MB. A streaming bounded reader aborts decompressed streams exceeding **20 MB decompressed size** with `HTTP 413 Payload Too Large`.
 
 ### Sensitive Data Redaction Policy (Redact Before Truncate)
 Redaction is strictly executed **prior to attribute truncation** to prevent secret patterns from being split across string bounds:
-1. **Luhn-Validated Credit Card PANs**: All 13–19 digit numeric sequences are evaluated with the Luhn checksum algorithm. Validated PANs are replaced with `[REDACTED_PAN]`.
-2. **Database Query Parameter Scrubbing (`db.statement`)**: Database query strings in `db.statement` or `db.query.text` have literal strings (`'...'`) and numerical constants replaced with `?`, preserving query structure while eliminating literal values.
-3. **Secret & Key Redaction**:
-   - `Bearer\s+[A-Za-z0-9\-._~+/]+=*` $\to$ `Bearer [REDACTED]`
-   - `(?i)(api[_-]?key|secret|password|private[_-]?key)\s*[:=]\s*["']?[^"'\s]+["']?` $\to$ `$1=[REDACTED]`
-4. **Post-Redaction Truncation**: Attributes exceeding 32 entries or values exceeding 512 bytes are truncated after all redactions complete.
+1. **Issuer-Prefixed Luhn PAN Validation**: Numeric sequences of 13–19 digits are checked only if they match Major Industry Identifier (MII) prefixes:
+   - Visa: `^4\d{12}(?:\d{3})?$`
+   - Mastercard: `^(?:5[1-5]\d{2}|222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)\d{12}$`
+   - American Express: `^3[47]\d{13}$`
+   - Discover: `^6(?:011|5\d{2})\d{12}$`
+   If the prefix matches AND the Luhn checksum validates, the value is replaced with `[REDACTED_PAN]`.
+2. **Sensitive Key-Name Redaction**: If an attribute key matches sensitive tokens (`authorization`, `cookie`, `set-cookie`, `x-api-key`, `jwt`, `token`, `secret`, `password`, `ssn`, `private_key`), its entire value is replaced with `[REDACTED]`.
+3. **URL Query Parameter Scrubbing**: In `http.url`, `url.full`, and `url.query`, parameters with sensitive keys (`token`, `key`, `secret`, `auth`, `password`, `code`, `access_token`, `refresh_token`) are rewritten as `key=[REDACTED]`.
+4. **Best-Effort Database Query Parameter Scrubbing (`db.statement`)**: In `db.statement` or `db.query.text`, string literals (`'...'`) and numeric constants are replaced with `?`. This scrubbing is explicitly **best-effort** regex sanitization and does not replace client-side parameterized query instrumentation.
+5. **Post-Redaction Truncation**: Attributes exceeding 32 entries or values exceeding 512 bytes are truncated after all redactions complete.
 
 ---
 
@@ -302,6 +304,8 @@ erDiagram
     ORGANIZATIONS ||--o{ INVITATIONS : issues
     ORGANIZATIONS ||--o{ API_KEYS : issues
     ORGANIZATIONS ||--|| ANOMALY_SETTINGS : configures
+    ORGANIZATIONS ||--o{ ALERT_DESTINATIONS : configures
+    ALERT_DESTINATIONS ||--o{ ALERT_POLICIES : receives
     USERS ||--o{ SESSIONS : establishes
     USERS ||--o{ TOKENS : receives
     ORGANIZATIONS ||--o{ SERVICES : owns
@@ -311,8 +315,6 @@ erDiagram
     INCIDENTS ||--o{ INCIDENT_EVENTS : logs
     INCIDENTS ||--o{ INCIDENT_ANOMALIES : links
     ANOMALIES ||--o{ INCIDENT_ANOMALIES : linked_to
-    ORGANIZATIONS ||--o{ ALERT_POLICIES : configures
-    ALERT_POLICIES ||--o{ ALERT_DESTINATIONS : routes_to
 
     ORGANIZATIONS {
         uuid id PK
@@ -468,22 +470,22 @@ erDiagram
         timestamp created_at
     }
 
-    ALERT_POLICIES {
-        uuid id PK
-        uuid org_id FK
-        varchar name
-        varchar severity_threshold "critical | high | medium | low"
-        uuid destination_id FK
-        boolean is_enabled
-        timestamp created_at
-    }
-
     ALERT_DESTINATIONS {
         uuid id PK
         uuid org_id FK
         varchar type "slack | email"
         jsonb configuration
         boolean is_active
+        timestamp created_at
+    }
+
+    ALERT_POLICIES {
+        uuid id PK
+        uuid org_id FK
+        uuid destination_id FK
+        varchar name
+        varchar severity_threshold "critical | high | medium | low"
+        boolean is_enabled
         timestamp created_at
     }
 ```
@@ -595,19 +597,40 @@ GRANT EXECUTE ON FUNCTION list_user_memberships(UUID) TO microinsight_app;
 ## 7. Dependency Aggregation & Service Graph Generation
 
 ### Idempotent Aggregation & Semconv Resolution
-The dependency aggregation job recomputes whole-minute intervals into `ReplacingMergeTree(updated_at)`:
-1. **Join Constraints**: Joins `SERVER` and `CLIENT` spans strictly with matching `org_id` and bounds both sides by time.
-2. **Inferred Nodes via `multiIf`**: Supports both legacy and current OpenTelemetry semantic conventions for databases, caches, and peer endpoints.
-3. **Quantiles TDigest Syntax**: Uses `quantilesTDigestState(0.5, 0.95, 0.99)(duration_ns)` during rollup and `quantilesTDigestMerge(0.5, 0.95, 0.99)(latency_tdigest)` on query.
+The dependency aggregation job recomputes discrete whole-minute intervals into `ReplacingMergeTree(updated_at)`:
+1. **Window Parameters & Schedule**:
+   - Evaluates every **1 minute**.
+   - Target window: Discrete 1-minute bucket $[T - 2\text{m}, T - 1\text{m}]$ (where $T = \text{now()}$).
+   - Lookback buffer: Queries spans in $[T - 2\text{m} - 10\text{s}, T - 1\text{m} + 10\text{s}]$ on both sides of the join to absorb clock skew and batch delay.
+2. **Trace Join**: Joins `SERVER` spans with `CLIENT` spans on matching `org_id`, `trace_id`, and `parent_span_id = span_id`. Both sides of the join are strictly bounded by time.
+3. **Inferred Nodes via `multiIf`**:
+   - Captures client calls to uninstrumented services (PostgreSQL, Redis, third-party APIs).
+   - **Exclusion of Child Spans**: Uses `LEFT ANTI JOIN` against server spans in the same time window to ensure client spans that already have a downstream server span are never double-counted as inferred nodes.
 
 ```sql
--- Scheduled 1-minute aggregation query (ARQ worker)
+-- 1. Population Query for service_metrics_1m (ARQ Worker)
+INSERT INTO service_metrics_1m
+SELECT
+    org_id,
+    toStartOfMinute(start_time) AS window_start,
+    service_name,
+    count() AS request_count,
+    countIf(status_code = 'ERROR') AS error_count,
+    quantilesTDigestState(0.5, 0.95, 0.99)(duration_ns) AS latency_tdigest,
+    now() AS updated_at
+FROM otel_spans
+WHERE start_time >= {window_start:DateTime}
+  AND start_time < {window_end:DateTime}
+  AND span_kind = 'SERVER'
+GROUP BY org_id, window_start, service_name;
+
+-- 2. Population Query for service_dependencies_windowed (ARQ Worker)
 INSERT INTO service_dependencies_windowed
 SELECT
     s.org_id,
+    toStartOfMinute(s.start_time) AS window_start,
     c.service_name AS caller_service,
     s.service_name AS callee_service,
-    toStartOfMinute(s.start_time) AS window_start,
     count() AS call_count,
     countIf(s.status_code = 'ERROR') AS error_count,
     quantilesTDigestState(0.5, 0.95, 0.99)(s.duration_ns) AS latency_tdigest,
@@ -622,13 +645,14 @@ WHERE s.start_time >= {window_start:DateTime}
   AND c.start_time >= {window_start:DateTime} - INTERVAL 10 SECOND
   AND c.start_time < {window_end:DateTime}
   AND s.span_kind = 'SERVER'
-GROUP BY s.org_id, caller_service, callee_service, window_start
+GROUP BY s.org_id, window_start, caller_service, callee_service
 
 UNION ALL
 
--- Inferred callee calls (DB, Cache, External) lacking server spans
+-- Inferred callee calls (DB, Cache, External) lacking downstream server spans
 SELECT
     c.org_id,
+    toStartOfMinute(c.start_time) AS window_start,
     c.service_name AS caller_service,
     multiIf(
         mapContains(c.attributes, 'db.system.name'),
@@ -647,12 +671,18 @@ SELECT
         domain(c.attributes['http.url']),
         'external-endpoint'
     ) AS callee_service,
-    toStartOfMinute(c.start_time) AS window_start,
     count() AS call_count,
     countIf(c.status_code = 'ERROR') AS error_count,
     quantilesTDigestState(0.5, 0.95, 0.99)(c.duration_ns) AS latency_tdigest,
     now() AS updated_at
 FROM otel_spans AS c
+LEFT ANTI JOIN (
+    SELECT trace_id, parent_span_id
+    FROM otel_spans
+    WHERE start_time >= {window_start:DateTime} - INTERVAL 10 SECOND
+      AND start_time < {window_end:DateTime} + INTERVAL 10 SECOND
+      AND span_kind = 'SERVER'
+) AS s ON c.trace_id = s.trace_id AND c.span_id = s.parent_span_id
 WHERE c.start_time >= {window_start:DateTime}
   AND c.start_time < {window_end:DateTime}
   AND c.span_kind = 'CLIENT'
@@ -661,9 +691,11 @@ WHERE c.start_time >= {window_start:DateTime}
       mapContains(c.attributes, 'db.system.name') OR
       mapContains(c.attributes, 'peer.service') OR
       mapContains(c.attributes, 'server.address') OR
-      mapContains(c.attributes, 'net.peer.name')
+      mapContains(c.attributes, 'net.peer.name') OR
+      mapContains(c.attributes, 'http.url') OR
+      mapContains(c.attributes, 'url.full')
   )
-GROUP BY c.org_id, caller_service, callee_service, window_start;
+GROUP BY c.org_id, window_start, caller_service, callee_service;
 ```
 
 ---
@@ -722,14 +754,21 @@ If an anomalous service does not emit logs or log ingestion is unconfigured, $C_
 $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \frac{0.25}{0.75} \approx 0.333, \quad w'_{\text{dev}} = \frac{0.15}{0.75} = 0.200 \quad (\sum w'_i = 1.0)$$
 
 #### Component Calculations:
-1. **$C_{\text{topo}}$ (Topological Isolation)**: $1.0$ if candidate is a sink callee; $0.7$ if it has downstream callees but none are anomalous; $0.2$ if downstream callees are anomalous.
+1. **$C_{\text{topo}}$ (Topological Isolation in Subgraph vs. Full Graph)**:
+   - Evaluated with respect to the **affected subgraph $\mathcal{G}[\mathcal{S}_{\text{affected}}]$**:
+     - **$1.0$**: Candidate is a sink in $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ (out-degree 0 in the affected subgraph; no downstream anomalous callees) AND is also a terminal sink in the full topology graph $\mathcal{G}$ (e.g. database, cache, third-party API).
+     - **$0.7$**: Candidate is a sink in $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ (no downstream anomalous callees), but has healthy downstream callees in the full graph $\mathcal{G}$.
+     - **$0.2$**: Candidate has one or more downstream callees in $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ (it is not a sink in the affected subgraph; a downstream callee is also anomalous).
 2. **$C_{\text{temp}}$ (Temporal Precedence in 1-Minute Buckets)**:
-   Let $\Delta B = B(\text{candidate}) - \min_{v \in \mathcal{S}_{\text{affected}}} B(v)$:
-   $$C_{\text{temp}} = \begin{cases} 
-   1.0 & \text{if } \Delta B < 0 \text{ (strictly preceded all peers by } \ge 1 \text{ bucket)} \\
-   0.6 & \text{if } \Delta B = 0 \text{ (simultaneous onset within same bucket)} \\
-   \max(0.1, 0.5 - 0.2 \cdot \Delta B) & \text{if } \Delta B > 0 \text{ (lagged)}
-   \end{cases}$$
+   - Let $\mathcal{S}' = \mathcal{S}_{\text{affected}} \setminus \{\text{candidate}\}$.
+   - **Empty-Set Case**: If $\mathcal{S}' = \emptyset$ (candidate is the sole anomalous service in the incident):
+     $$\Delta B \text{ is undefined; set } C_{\text{temp}} = 1.0$$
+   - **Non-Empty Case**: Let $\Delta B = B(\text{candidate}) - \min_{v \in \mathcal{S}'} B(v)$:
+     $$C_{\text{temp}} = \begin{cases} 
+     1.0 & \text{if } \Delta B < 0 \text{ (strictly preceded all peers by } \ge 1 \text{ bucket)} \\
+     0.6 & \text{if } \Delta B = 0 \text{ (simultaneous onset within same bucket)} \\
+     \max(0.1, 0.5 - 0.2 \cdot \Delta B) & \text{if } \Delta B > 0 \text{ (lagged)}
+     \end{cases}$$
 3. **$C_{\text{logs}}$ (Error Log Correlation)**:
    $$C_{\text{logs}} = \min\left(1.0, \frac{\text{Correlated Error Logs}}{\max(1, \text{Error Spans})}\right)$$
 4. **$C_{\text{dev}}$ (Anomaly Severity Magnitude)**:
@@ -749,6 +788,8 @@ $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \
 ---
 
 ## 10. Complete API Endpoint Specification
+
+All endpoints are declared in strict route declaration order: static endpoints precede parameterized path matches.
 
 ### 1. Ingestion Gateway (OTLP/HTTP - Public with API Key)
 - `POST /v1/traces` - Ingest OTLP spans (Header: `x-microinsight-api-key`)
@@ -771,8 +812,8 @@ $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \
 - `PATCH /api/v1/orgs/current` - Update organization name/slug (Owner role)
 - `GET /api/v1/orgs/members` - List organization members
 - `POST /api/v1/orgs/invites` - Invite new member (Owner role)
-- `DELETE /api/v1/orgs/invites/{id}` - Revoke invitation (Owner role)
 - `POST /api/v1/orgs/invites/{token}/accept` - Accept invitation and join organization
+- `DELETE /api/v1/orgs/invites/{id}` - Revoke invitation (Owner role)
 - `GET /api/v1/onboarding/ingestion-check` - Poll ingestion status to detect first incoming telemetry
 
 ### 4. Ingestion API Keys
@@ -783,13 +824,13 @@ $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \
 ### 5. Services & Topology
 - `GET /api/v1/services` - List services with health status and last seen timestamp
 - `POST /api/v1/services` - Manual service registration (for services not yet seen in telemetry)
-- `GET /api/v1/services/{id}` - Service details and current metrics
 - `GET /api/v1/services/topology` - Dependency graph (nodes, directed edges, call volume, error rate, p95)
+- `GET /api/v1/services/{id}` - Service details and current metrics
 
 ### 6. Overview & Telemetry Explorer
 - `GET /api/v1/overview/series` - High-level aggregated time-series metrics (RPS, error rate, p95 latency)
 - `GET /api/v1/telemetry/spans` - Search spans with filters (service, trace_id, status, time range)
-- `GET /api/v1/telemetry/spans/{trace_id}` - Full trace waterfall
+- `GET /api/v1/telemetry/spans/{trace_id}` - Full trace waterfall (requires time-hint parameters: `start_time`, `end_time`)
 - `GET /api/v1/telemetry/logs` - Search logs (service, severity, text query, time range)
 - `GET /api/v1/telemetry/metrics` - Fetch resource metrics (CPU, memory)
 
@@ -806,12 +847,13 @@ $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \
 ### 8. Alerts & Policies
 - `GET /api/v1/alert-policies` - List alert notification policies
 - `POST /api/v1/alert-policies` - Create alert policy
+- `GET /api/v1/alert-policies/{id}` - Get alert policy
 - `PATCH /api/v1/alert-policies/{id}` - Update alert policy
 - `DELETE /api/v1/alert-policies/{id}` - Delete alert policy
 - `GET /api/v1/alerts/destinations` - List configured alert destinations (Slack, Email)
 - `POST /api/v1/alerts/destinations` - Create alert destination (Owner role)
-- `DELETE /api/v1/alerts/destinations/{id}` - Remove destination (Owner role)
 - `POST /api/v1/alerts/test` - Dispatch test alert to verify webhook/email
+- `DELETE /api/v1/alerts/destinations/{id}` - Remove destination (Owner role)
 
 ### 9. Health & Diagnostics
 - `GET /healthz` - Liveness probe
@@ -826,7 +868,7 @@ All capacity estimates are labeled as expected targets for MVP and will be forma
 - **Ingestion Throughput**: Up to 1,000 requests/second aggregate telemetry per tenant; up to 5,000 spans/sec and 10,000 logs/sec per ingest gateway instance on a 4-core, 16GB RAM host *(expected; unverified until benchmarked)*.
 - **Detection Latency**: Expected detection latency of **90 to 180 seconds** (1.5 to 3.0 minutes) *(expected; unverified until benchmarked)*.
 - **Query Latency**: Dashboard queries and topology render in $< 500\text{ms}$ p95 across 24-hour windows *(expected; unverified until benchmarked)*.
-- **Data Retention**: 30-day rolling TTL in ClickHouse for logs, spans, and metrics.
+- **Data Retention**: 30-day rolling TTL in ClickHouse for raw spans, logs, and metrics; 90-day rolling TTL for rollup tables.
 
 ---
 
@@ -844,6 +886,7 @@ MicroInsight/
 │   ├── BRIEF.md                 # Product and engineering requirements
 │   ├── DESIGN.md                # UI/UX design tokens and screen specifications
 │   ├── ARCHITECTURE.md          # System architecture, schemas, and algorithms (this doc)
+│   ├── VERSIONS.md              # Pinned lockfile versions and audit logs (Task 2)
 │   └── RCA.md                   # Formal mathematical specification of RCA engine
 ├── backend/
 │   ├── Dockerfile
@@ -874,7 +917,7 @@ MicroInsight/
 │       └── rca.py               # Deterministic rule-based callee traversal & confidence calculator
 ├── frontend/
 │   ├── Dockerfile
-│   ├── package.json             # Next.js 15.2, React 19.3, Tailwind v4.3, shadcn/ui dependencies
+│   ├── package.json             # Next.js, React, Tailwind v4, shadcn/ui dependencies
 │   ├── tsconfig.json
 │   ├── src/
 │       ├── app/                 # Next.js App Router pages
@@ -918,7 +961,8 @@ MicroInsight/
 | **Small Part Merge Amplification** | ClickHouse performance degradation from frequent tiny HTTP inserts. | Ingest gateway buffers records in an in-memory ring buffer and flushes batches every 2 seconds, 5,000 items, or 64MB. |
 | **Telemetry Buffer Loss on Crash** | Telemetry lost if ingest container is ungracefully killed. | Documented loss window bounded to $\le 2\text{ seconds}$ or $\le 64\text{ MB}$. Acceptable trade-off for MVP telemetry. |
 | **Decompression Bomb (Zip-Bomb)** | Excessive CPU/RAM consumption during payload decompression. | Bounded streaming reader enforces hard cap of 20MB decompressed size; aborts with HTTP 413. |
-| **Secret Leakage in Telemetry** | Sensitive tokens, credit cards, or query constants stored in ClickHouse. | Ingest gateway applies regex scrubbing (with Luhn PAN validation) and query literal sanitization *before* truncating attributes. |
+| **Buffer Saturation Under Spike** | Ingest gateway OOMs during heavy traffic bursts. | Bounded buffer capacity (5,000 items / 64MB); gateway returns HTTP 429 with `Retry-After: 5` when full. |
+| **Secret Leakage in Telemetry** | Sensitive tokens, credit cards, or query constants stored in ClickHouse. | Ingest gateway applies regex scrubbing (MII-prefixed Luhn PAN validation, key scrubbing, query sanitization) *before* truncating attributes. |
 | **High-Cardinality Attribute Explosion** | Memory exhaustion or disk bloat from untrusted span attributes. | Gateway enforces strict attribute limits: max 32 attributes per item, max 512 bytes per value. Drops nested JSON objects. |
 | **Cascading Incident Storms** | A single database outage triggers dozens of simultaneous incidents across callers. | Incident grouping engine correlates anomalies sharing connected edges in the dependency graph into a single Incident. |
 | **Cold-Start Outlier Poisoning** | Insufficient metric history producing high false positive rates. | Minimum threshold of 180 sample buckets ($3\text{ hours}$) and per-metric volume/magnitude gates before statistical baseline activates. Static rule fallback applies during warmup. |
