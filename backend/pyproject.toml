@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "microinsight-backend"
+version = "0.1.0"
+description = "MicroInsight Backend Core API & Ingestion Gateway"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.163.2",
+    "pydantic==2.14.3",
+    "pydantic-settings==2.16.3",
+    "sqlalchemy==2.0.38",
+    "alembic==1.20.1",
+    "asyncpg==0.32.0",
+    "clickhouse-connect==1.13.0",
+    "redis==5.3.1",
+    "arq==0.28.0",
+    "uvicorn==0.42.0",
+    "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pip-audit==2.10.1",
+]
