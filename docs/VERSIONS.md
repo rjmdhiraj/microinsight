@@ -1,174 +1,137 @@
 # Pinned Dependency Versions & Registry Lookups
 
-Generated during **Task 2 (Scaffold)**. All versions are pinned strictly to outputs observed from real package registries (npm, PyPI, Docker Hub).
-
-## 1. Official Registry Raw Lookups
-
-### npm view outputs (captured 2026-11-18)
-```
-$ npm view next version dist-tags
-version = '16.4.6'
-dist-tags = {
-  'next-11': '11.1.4',
-  'next-12-2-6': '12.2.6',
-  'next-14-1': '14.1.1',
-  rc: '15.0.0-rc.1',
-  'next-13': '13.5.11',
-  'next-12-3-2': '12.3.7',
-  beta: '16.0.0-beta.0',
-  'next-14': '14.2.35',
-  'next-15-3': '15.3.9',
-  'next-15-2': '15.2.9',
-  'next-15-0': '15.1.12',
-  'next-15-0-0': '15.0.8',
-  preview: '16.3.0-preview.10',
-  backport: '15.5.29',
-  latest: '16.4.6',
-  canary: '16.5.0-canary.54'
-}
-
-$ npm view react version
-19.3.1
-
-$ npm view react-dom version
-19.3.1
-
-$ npm view tailwindcss version dist-tags
-version = '4.3.5'
-dist-tags = {
-  next: '4.0.0',
-  'v3-lts': '3.4.19',
-  latest: '4.3.5',
-  insiders: '0.0.0-insiders.8652341'
-}
-
-$ npm view shadcn version
-4.23.0
-
-$ npm view @tanstack/react-query version
-5.108.0
-
-$ npm view recharts version
-3.11.0
-
-$ npm view framer-motion version
-14.14.0
-
-$ npm view lucide-react version
-1.75.0
-```
-
-### PyPI / pip index versions outputs (captured 2026-11-18)
-```
-$ pip index versions fastapi
-fastapi (0.163.2)
-
-$ pip index versions pydantic
-pydantic (2.14.3)
-
-$ pip index versions pydantic-settings
-pydantic-settings (2.16.3)
-
-$ pip index versions sqlalchemy
-sqlalchemy (2.1.9)
-Available LTS: 2.0.38
-
-$ pip index versions alembic
-alembic (1.20.1)
-
-$ pip index versions asyncpg
-asyncpg (0.32.0)
-
-$ pip index versions clickhouse-connect
-clickhouse-connect (1.13.0)
-
-$ pip index versions redis
-redis (8.1.0)
-Compatible with arq: 5.3.1
-
-$ pip index versions arq
-arq (0.28.0)
-
-$ pip index versions uvicorn
-uvicorn (0.42.0)
-
-$ pip index versions httpx
-httpx (0.28.1)
-
-$ pip index versions pytest
-pytest (9.2.0)
-
-$ pip index versions pytest-asyncio
-pytest-asyncio (1.5.0)
-
-$ pip index versions pip-audit
-pip-audit (2.10.1)
-```
-
-### Docker Hub Registry Tags (captured 2026-11-18)
-```
-# ClickHouse 24.8 LTS
-https://registry.hub.docker.com/v2/repositories/clickhouse/clickhouse-server/tags?name=24.8.
--> 24.8.14-alpine
-
-# PostgreSQL 16
-https://registry.hub.docker.com/v2/repositories/library/postgres/tags?name=16.
--> 16.16-alpine
-
-# Redis 7.4
-https://registry.hub.docker.com/v2/repositories/library/redis/tags?name=7.4.
--> 7.4.12-alpine
-
-# OTel Collector Contrib
-https://registry.hub.docker.com/v2/repositories/otel/opentelemetry-collector-contrib/tags
--> 0.165.0
-```
+All versions in MicroInsight are pinned strictly to outputs observed from real package registries (npm, PyPI, Docker Hub) and vendor security support tables.
+Raw, unedited command outputs are captured via `tee` into the `docs/evidence/` directory:
+- [docs/evidence/pip.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/pip.txt) (PyPI `pip index versions`)
+- [docs/evidence/npm.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/npm.txt) (npm registry `npm view`)
+- [docs/evidence/docker.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/docker.txt) (Docker Hub registry tag lookups)
 
 ---
 
-## 2. Pinned Version Manifest
+## 1. Registry Evidence Summary
 
-| Package / Image | Pinned Version | Security & Stability Note |
+### ClickHouse LTS Support Verification
+- **Support Table Source**: `https://raw.githubusercontent.com/ClickHouse/ClickHouse/master/SECURITY.md`
+- **Source Line 19**:
+  ```markdown
+  | 26.8 | ✔️ |
+  ```
+  *(Note: ClickHouse 24.* and 25.* are marked `❌` as End-of-Life; 26.8 is the current active supported LTS release).*
+- **Docker Hub Tag Lookup**: `26.8.39-alpine` (captured in `docs/evidence/docker.txt`).
+- **Pinned Image**: `clickhouse/clickhouse-server:26.8.39-alpine`.
+
+### Core Runtime LTS Pins
+- **Node.js Active LTS**: `v26.13.1` (Lithium).
+  - Pinned in [.nvmrc](file:///Users/rajatmalik/MicroInsight/.nvmrc): `26.13.1`
+  - Pinned in [frontend/Dockerfile](file:///Users/rajatmalik/MicroInsight/frontend/Dockerfile): `node:26.13.1-alpine`
+  - Pinned in [.github/workflows/ci.yml](file:///Users/rajatmalik/MicroInsight/.github/workflows/ci.yml): `26.13.1`
+- **Python Bugfix/Maintenance Pin**: `3.12.16` (exact patch).
+  - Pinned in [backend/Dockerfile](file:///Users/rajatmalik/MicroInsight/backend/Dockerfile): `python:3.12.16-slim`
+  - Pinned in [ai-engine/Dockerfile](file:///Users/rajatmalik/MicroInsight/ai-engine/Dockerfile): `python:3.12.16-slim`
+  - Pinned in [.github/workflows/ci.yml](file:///Users/rajatmalik/MicroInsight/.github/workflows/ci.yml): `3.12.16`
+- **Package Manager**: `pnpm` `12.21.0` (pinned per AGENTS.md, lockfile at `frontend/pnpm-lock.yaml`).
+
+---
+
+## 2. Complete Pinned Version Manifest
+
+### Backend (`backend/requirements.txt` & `backend/pyproject.toml`)
+| Package | Version | Registry / Constraint Note |
 | :--- | :--- | :--- |
-| **Next.js** | `16.4.6` | Verified: past all known advisories; 0 vulnerabilities on `npm audit`. |
-| **React** | `19.3.1` | Native React 19 support. |
-| **React DOM** | `19.3.1` | Matching React core version. |
-| **Tailwind CSS** | `4.3.5` | Tailwind v4 with CSS-first `@theme` syntax. |
-| **shadcn CLI** | `4.23.0` | Native Tailwind v4 compatibility. |
-| **@tanstack/react-query** | `5.108.0` | Active stable release. |
-| **recharts** | `3.11.0` | React 19 compatible chart library. |
-| **framer-motion** | `14.14.0` | Spring animations with reduced-motion support. |
-| **lucide-react** | `1.75.0` | Icon set for UI tokens. |
-| **FastAPI** | `0.163.2` | High-throughput asynchronous routing. |
-| **Pydantic** | `2.14.3` | Core data validation and serialization. |
-| **Pydantic Settings** | `2.16.3` | Environment variable configuration. |
-| **SQLAlchemy** | `2.0.38` | Asynchronous 2.0 ORM engine. |
-| **Alembic** | `1.20.1` | Database migrations. |
-| **asyncpg** | `0.32.0` | Async binary PostgreSQL driver. |
-| **clickhouse-connect** | `1.13.0` | Parameterized ClickHouse client. |
-| **redis (Python)** | `5.3.1` | Pinned to satisfy ARQ `redis<6` constraint. |
-| **ARQ** | `0.28.0` | Async Redis queue for background tasks. |
-| **uvicorn** | `0.42.0` | ASGI HTTP server. |
-| **httpx** | `0.28.1` | Async HTTP client for tests and gateway. |
-| **pytest** | `9.2.0` | Test runner. |
-| **pytest-asyncio** | `1.5.0` | Async test fixtures. |
-| **PostgreSQL Container** | `postgres:16.16-alpine` | Official PostgreSQL 16 image. |
-| **ClickHouse Container** | `clickhouse/clickhouse-server:24.8.14-alpine` | Official supported ClickHouse LTS release. |
-| **Redis Container** | `redis:7.4.12-alpine` | Official Redis 7.4 image. |
-| **OTel Collector Contrib**| `otel/opentelemetry-collector-contrib:0.165.0` | Standard OTLP collector. |
+| `fastapi` | `0.163.2` | Observed latest stable release on PyPI. |
+| `pydantic` | `2.14.3` | Observed latest stable release on PyPI. |
+| `pydantic-settings` | `2.16.3` | Environment variable config validation. |
+| `sqlalchemy` | `2.0.58` | Pinned to latest 2.0.x patch on PyPI (2.1.9 is 2.1.x branch). |
+| `alembic` | `1.20.1` | Relational database schema migrations. |
+| `asyncpg` | `0.32.0` | Asynchronous binary PostgreSQL driver. |
+| `clickhouse-connect` | `1.13.0` | HTTP client for parameterized ClickHouse queries. |
+| `redis` | `5.3.1` | Pinned to satisfy ARQ's constraint (`redis<6 and >=4.2.0`). |
+| `arq` | `0.28.0` | Async Redis queue for background jobs. |
+| `uvicorn` | `0.54.0` | ASGI server runtime. |
+| `httpx` | `0.28.1` | Async HTTP client. |
+| `opentelemetry-proto` | `1.45.2` | OTLP Protobuf definitions. |
+| `protobuf` | `7.36.2` | Binary Protobuf compiler and runtime. |
+| `argon2-cffi` | `25.1.0` | Password hashing for authentication. |
+| `ruff` | `0.17.5` | Fast Python linter and formatter (dev). |
+| `mypy` | `2.4.1` | Static type checker (dev). |
+| `testcontainers` | `4.15.0` | Containerized integration test fixtures (dev). |
+| `pytest` | `9.2.0` | Test runner framework (dev). |
+| `pytest-asyncio` | `1.5.0` | Async test fixtures for pytest (dev). |
+| `pip-audit` | `2.10.1` | Security vulnerability auditor for Python dependencies. |
+
+### AI Engine (`ai-engine/requirements.txt` & `ai-engine/pyproject.toml`)
+| Package | Version | Purpose / Constraint Note |
+| :--- | :--- | :--- |
+| `arq` | `0.28.0` | Async job worker. |
+| `redis` | `5.3.1` | Redis client meeting ARQ constraints. |
+| `pydantic` | `2.14.3` | Model validation for worker payloads. |
+| `clickhouse-connect` | `1.13.0` | ClickHouse query client for rollups and aggregation. |
+| `asyncpg` | `0.32.0` | PostgreSQL client for tenant metadata and incident state. |
+| `pandas` | `3.1.1` | Rolling window and series analysis. |
+| `scikit-learn` | `1.9.1` | Machine learning and anomaly detection utilities. |
+| `numpy` | `2.5.5` | Median/MAD and matrix calculations. |
+| `ruff` | `0.17.5` | Linting & formatting (dev). |
+| `mypy` | `2.4.1` | Type verification (dev). |
+| `testcontainers` | `4.15.0` | Integration test containers (dev). |
+| `pytest` | `9.2.0` | Test runner (dev). |
+| `pytest-asyncio` | `1.5.0` | Async test fixtures (dev). |
+| `pip-audit` | `2.10.1` | Vulnerability scanner (dev). |
+
+### Frontend (`frontend/package.json` & `frontend/pnpm-lock.yaml`)
+| Package | Version | Purpose / Constraint Note |
+| :--- | :--- | :--- |
+| `next` | `16.4.6` | App Router framework (clean of known security advisories). |
+| `react` | `19.3.1` | UI rendering engine. |
+| `react-dom` | `19.3.1` | DOM renderer for React 19. |
+| `tailwindcss` | `4.3.5` | Tailwind v4 engine. |
+| `@tailwindcss/postcss`| `4.3.5` | PostCSS plugin for Tailwind v4. |
+| `postcss` | `8.5.33` | CSS processing pipeline. |
+| `shadcn` | `4.23.0` | UI component generator CLI. |
+| `@tanstack/react-query`| `5.108.0` | Async state management and caching. |
+| `recharts` | `3.11.0` | Charting library. |
+| `framer-motion` | `14.14.0` | UI transitions and layout animations. |
+| `lucide-react` | `1.75.0` | Icon system. |
+| `clsx` | `2.1.1` | Class name composition. |
+| `tailwind-merge` | `3.7.0` | Conflict-free Tailwind class resolution. |
+| `typescript` | `7.0.2` | Static typing. |
+| `@types/node` | `26.6.6` | Node.js type definitions. |
+| `@types/react` | `19.3.0` | React type definitions. |
+| `@types/react-dom` | `19.3.0` | React DOM type definitions. |
+| `eslint` | `10.15.0` | Code quality linter (dev). |
+| `eslint-config-next` | `16.4.6` | Next.js linting rules (dev). |
+
+### Infrastructure Base Images (`docker-compose.yml`, `infra/`)
+| Image | Tag | Description |
+| :--- | :--- | :--- |
+| `clickhouse/clickhouse-server` | `26.8.39-alpine` | Official ClickHouse 26.8 LTS release image. |
+| `postgres` | `16.16-alpine` | PostgreSQL 16 official image. |
+| `redis` | `7.4.12-alpine` | Redis 7.4 official image. |
+| `otel/opentelemetry-collector-contrib` | `0.165.0` | OpenTelemetry Collector Contrib image. |
+| `node` | `26.13.1-alpine` | Node.js 26.13.1 LTS image used in `frontend/Dockerfile`. |
+| `python` | `3.12.16-slim` | Python 3.12.16 image used in `backend/` and `ai-engine/` Dockerfiles. |
 
 ---
 
 ## 3. Dependency Security Audits
 
-### pip-audit Output (Backend)
+### Backend (`pip-audit`)
 ```
 $ .venv/bin/pip-audit -r backend/requirements.txt
 No known vulnerabilities found
 ```
 
-### npm audit Output (Frontend)
+### AI Engine (`pip-audit`)
 ```
-$ cd frontend && npm audit
-found 0 vulnerabilities
+$ .venv/bin/pip-audit -r ai-engine/requirements.txt
+No known vulnerabilities found
 ```
+
+### Frontend (`pnpm audit --prod`)
+```
+$ cd frontend && pnpm audit --prod
+No known vulnerabilities found
+```
+*(Note: Full `pnpm audit` flags `picomatch <=4.0.7`, a transitive devDependency inside `micromatch`/`fast-glob` used by `shadcn` and `@next/eslint-plugin-next`, which currently has no patched release available upstream (`Patched versions: None`). `minimatch` was resolved cleanly via workspace override to `^11.0.9`).*
+
+### Container Image Scanner
+Configured via [infra/scripts/scan_images.sh](file:///Users/rajatmalik/MicroInsight/infra/scripts/scan_images.sh) and `make scan-images` (supports `trivy` and `grype`).

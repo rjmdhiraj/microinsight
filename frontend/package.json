@@ -11,22 +11,25 @@
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.0",
-    "clsx": "^2.1.1",
+    "clsx": "2.1.1",
     "framer-motion": "14.14.0",
     "lucide-react": "1.75.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "3.11.0",
-    "tailwind-merge": "^3.0.2"
+    "tailwind-merge": "3.7.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
-    "@types/node": "^22.13.10",
-    "@types/react": "^19.0.10",
-    "@types/react-dom": "^19.0.10",
-    "postcss": "^8.5.3",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.15.0",
+    "eslint-config-next": "16.4.6",
+    "postcss": "8.5.33",
+    "shadcn": "4.23.0",
     "tailwindcss": "4.3.5",
-    "typescript": "^5.8.2"
+    "typescript": "7.0.2"
   }
 }

@@ -37,7 +37,7 @@ flowchart TD
 
     subgraph StorageTier["Storage Tier"]
         PG[("PostgreSQL 16.16-Alpine\n(App Data, Orgs, Users, Sessions,\nIncidents, FORCE RLS Enabled)")]
-        CH[("ClickHouse 24.8-LTS\n(Logs, Spans, Resource Metrics,\nReplacingMergeTree Rollups)")]
+        CH[("ClickHouse 26.8-LTS\n(Logs, Spans, Resource Metrics,\nReplacingMergeTree Rollups)")]
         RedisDB[("Redis 7.4.12-Alpine\n(Rate Limits, Sessions, ARQ Queue)")]
     end
 
@@ -97,24 +97,25 @@ The shadcn CLI natively supports Tailwind CSS v4:
 
 | Component | Target Baseline | Justification |
 | :--- | :--- | :--- |
-| **Backend Runtime** | Python `3.12` | Production LTS standard with high-speed async runtime. |
-| **Frontend Runtime** | Node.js `22` (LTS) | Current Active LTS node runtime for React 19 / Next.js. |
-| **Backend Web Framework** | FastAPI | High-throughput asynchronous routing and OpenAPI documentation. |
-| **Request Validation** | Pydantic v2 | High-speed Rust-core validation for untrusted telemetry. |
-| **Relational ORM** | SQLAlchemy 2.0 (Async) | Asynchronous connection pooling and query construction. |
-| **Database Migrations** | Alembic | Transactional schema migration framework. |
-| **PostgreSQL Driver** | asyncpg | High-performance asynchronous binary PostgreSQL client. |
-| **Application Database** | PostgreSQL 16 (Alpine) | ACID consistency, transactional integrity, `FORCE ROW LEVEL SECURITY`. |
-| **Telemetry Database** | ClickHouse 24.8 (LTS) | Columnar engine for spans, logs, metrics, and rollup tables. |
-| **ClickHouse Client** | clickhouse-connect | Native vectorized Python client supporting parameterized queries. |
-| **Cache & Ingestion Buffer** | Redis 7.4 (Alpine) | High-speed in-memory rate limiting and queue storage. |
-| **Task Queue** | ARQ | Lightweight asyncio task queue built on Redis. |
-| **Frontend Framework** | Next.js 15 (App Router) | React Server Components, App Router, streaming UI. |
-| **UI Library** | React 19 | Concurrent rendering engine. |
-| **CSS & Components** | Tailwind CSS v4, shadcn/ui | CSS-first `@theme` design tokens matching `docs/DESIGN.md`. |
-| **State & Charts** | TanStack Query v5, Recharts | Client caching and interactive telemetry charts. |
-| **Motion** | Framer Motion | Spring-based reduced-motion animations. |
-| **Telemetry Collector** | OTel Collector Contrib | Standard OTLP ingestion pipeline. |
+| **Backend Runtime** | Python `3.12.16` | Production LTS standard with high-speed async runtime. |
+| **Frontend Runtime** | Node.js `26.13.1` (Active LTS) | Current Active LTS node runtime for React 19 / Next.js. |
+| **Package Manager** | pnpm `12.21.0` | Strict deterministic dependency resolution per AGENTS.md. |
+| **Backend Web Framework** | FastAPI `0.163.2` | High-throughput asynchronous routing and OpenAPI documentation. |
+| **Request Validation** | Pydantic `2.14.3` | High-speed Rust-core validation for untrusted telemetry. |
+| **Relational ORM** | SQLAlchemy `2.0.58` (Async) | Latest 2.0.x patch on PyPI; async connection pooling and query construction. |
+| **Database Migrations** | Alembic `1.20.1` | Transactional schema migration framework. |
+| **PostgreSQL Driver** | asyncpg `0.32.0` | High-performance asynchronous binary PostgreSQL client. |
+| **Application Database** | PostgreSQL `16.16` (Alpine) | ACID consistency, transactional integrity, `FORCE ROW LEVEL SECURITY`. |
+| **Telemetry Database** | ClickHouse `26.8` (LTS 26.8.39-alpine) | Columnar engine for spans, logs, metrics, and rollup tables (ClickHouse SECURITY.md line 19). |
+| **ClickHouse Client** | clickhouse-connect `1.13.0` | Native vectorized Python client supporting parameterized queries. |
+| **Cache & Ingestion Buffer** | Redis `7.4.12` (Alpine) | High-speed in-memory rate limiting and queue storage. |
+| **Task Queue** | ARQ `0.28.0` / redis `5.3.1` | Lightweight asyncio task queue built on Redis. |
+| **Frontend Framework** | Next.js `16.4.6` (App Router) | React Server Components, App Router, streaming UI; past known security advisories. |
+| **UI Library** | React `19.3.1` | Concurrent rendering engine. |
+| **CSS & Components** | Tailwind CSS `4.3.5`, shadcn/ui `4.23.0` | CSS-first `@theme` design tokens matching `docs/DESIGN.md`. |
+| **State & Charts** | TanStack Query `5.108.0`, Recharts `3.11.0` | Client caching and interactive telemetry charts. |
+| **Motion** | Framer Motion `14.14.0` | Spring-based reduced-motion animations. |
+| **Telemetry Collector** | OTel Collector Contrib `0.165.0` | Standard OTLP ingestion pipeline. |
 
 ---
 

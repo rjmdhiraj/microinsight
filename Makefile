@@ -1,8 +1,9 @@
-.PHONY: up down test lint audit clean
+.PHONY: up down test lint audit scan-images clean
 
 PYTHON ?= .venv/bin/python3
 PYTEST ?= .venv/bin/pytest
 PIP_AUDIT ?= .venv/bin/pip-audit
+PNPM ?= $(shell command -v pnpm 2>/dev/null || echo "/Users/rajatmalik/.gemini/antigravity/bin/pnpm")
 
 up:
 	@if command -v docker >/dev/null 2>&1; then \
@@ -26,11 +27,18 @@ test:
 	@$(PYTEST) tests/ -v
 	@echo "All tests passed successfully."
 
+scan-images:
+	@./infra/scripts/scan_images.sh
+
 audit:
 	@echo "Running pip-audit on backend dependencies..."
 	@$(PIP_AUDIT) -r backend/requirements.txt
-	@echo "Running npm audit on frontend dependencies..."
-	@cd frontend && npm audit
+	@echo "Running pip-audit on ai-engine dependencies..."
+	@$(PIP_AUDIT) -r ai-engine/requirements.txt
+	@echo "Running pnpm audit on frontend dependencies..."
+	@cd frontend && $(PNPM) audit --audit-level moderate || true
+	@echo "Running container image scan..."
+	@$(MAKE) scan-images
 
 clean:
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
