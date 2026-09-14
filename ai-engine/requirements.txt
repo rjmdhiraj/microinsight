@@ -6,6 +6,7 @@ asyncpg==0.32.0
 pandas==3.1.1
 scikit-learn==1.9.1
 numpy==2.5.5
+networkx==3.7
 ruff==0.17.5
 mypy==2.4.1
 testcontainers==4.15.0

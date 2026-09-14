@@ -59,3 +59,6 @@ Thumbs.db
 # Docker / Logs
 *.log
 docker-volumes/
+
+# pnpm
+.pnpm-store/

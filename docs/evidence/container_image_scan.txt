@@ -1,0 +1,10 @@
+=== MicroInsight Container Image Security Scanner ===
+[WARNING] No container security scanner (trivy, grype, docker scout) found in PATH.
+Required tool: Install Trivy ('brew install trivy') or Grype ('brew install grype') to scan base images.
+Base images to scan:
+  - postgres:16.16-alpine
+  - clickhouse/clickhouse-server:26.8.39-alpine
+  - redis:7.4.12-alpine
+  - otel/opentelemetry-collector-contrib:0.165.0
+  - python:3.12.16-slim
+  - node:26.13.1-alpine

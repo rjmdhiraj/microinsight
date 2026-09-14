@@ -1,0 +1,21 @@
+┌─────────────────────┬──────────────────────────────────────────────────────────────────────────────┐
+│ high                │ picomatch vulnerable to ReDoS through single-branch repeated extglobs        │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+│ Package             │ picomatch                                                                    │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+│ Vulnerable versions │ <=4.0.7                                                                      │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+│ Patched versions    │ None                                                                         │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+│ Paths               │ .>eslint-config-next>@next/eslint-plugin-next>fast-glob>micromatch>picomatch │
+│                     │                                                                              │
+│                     │ .>shadcn>ts-morph>@ts-morph/common>fast-glob>micromatch>picomatch            │
+│                     │                                                                              │
+│                     │ .>shadcn>@shadcn/registry>fast-glob>micromatch>picomatch                     │
+│                     │                                                                              │
+│                     │ ... Found 43 paths, run `pnpm why picomatch` for more information            │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+│ More info           │ https://github.com/advisories/GHSA-fc5q-39xc-vjpf                            │
+└─────────────────────┴──────────────────────────────────────────────────────────────────────────────┘
+1 vulnerabilities found
+Severity: 1 high
