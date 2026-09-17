@@ -93,27 +93,7 @@ PARTITION BY toYYYYMM(window_start)
 ORDER BY (org_id, window_start, caller_service, callee_service)
 TTL window_start + INTERVAL 90 DAY;
 
--- 6. Roles & Users Creation
-CREATE ROLE IF NOT EXISTS role_ingest;
-CREATE ROLE IF NOT EXISTS role_app;
-CREATE ROLE IF NOT EXISTS role_worker;
-
-GRANT INSERT ON microinsight_telemetry.otel_spans TO role_ingest;
-GRANT INSERT ON microinsight_telemetry.otel_logs TO role_ingest;
-GRANT INSERT ON microinsight_telemetry.otel_metrics TO role_ingest;
-
-GRANT SELECT ON microinsight_telemetry.* TO role_app;
-
-GRANT SELECT ON microinsight_telemetry.otel_spans TO role_worker;
-GRANT SELECT ON microinsight_telemetry.otel_metrics TO role_worker;
-GRANT SELECT, INSERT ON microinsight_telemetry.service_metrics_1m TO role_worker;
-GRANT SELECT, INSERT ON microinsight_telemetry.service_dependencies_windowed TO role_worker;
-
-CREATE USER IF NOT EXISTS microinsight_ingest IDENTIFIED WITH sha256_password BY 'ingest_secret_pass';
-GRANT role_ingest TO microinsight_ingest;
-
-CREATE USER IF NOT EXISTS microinsight_app IDENTIFIED WITH sha256_password BY 'app_secret_pass';
-GRANT role_app TO microinsight_app;
-
-CREATE USER IF NOT EXISTS microinsight_worker IDENTIFIED WITH sha256_password BY 'worker_secret_pass';
-GRANT role_worker TO microinsight_worker;
+-- 6. Schema Changes Note:
+-- Table definitions are managed via versioned DDL scripts in infra/clickhouse/
+-- Initial schema is executed as microinsight_admin.
+-- User credentials and role assignments are initialized via init_users.sh from environment variables.

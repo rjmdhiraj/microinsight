@@ -11,6 +11,7 @@ Every pin is substantiated by unedited evidence files saved in [docs/evidence/](
 - **pnpm audit (prod)**: [docs/evidence/pnpm_audit_prod.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/pnpm_audit_prod.txt)
 - **Docker Hub Tag Lookups**: [docs/evidence/docker_tags.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/docker_tags.txt)
 - **ClickHouse Support Table Line**: [docs/evidence/clickhouse_support_table.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/clickhouse_support_table.txt)
+- **ClickHouse 26.8.39-alpine Tag Lookup**: [docs/evidence/clickhouse_26_8_39_alpine_tag.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/clickhouse_26_8_39_alpine_tag.txt)
 - **Container Image Scan**: [docs/evidence/container_image_scan.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/container_image_scan.txt)
 
 ---
@@ -24,7 +25,8 @@ Every pin is substantiated by unedited evidence files saved in [docs/evidence/](
   19:| 26.8 | ✔️ |
   ```
   *(ClickHouse 24.* and 25.* are marked `❌` End-of-Life; 26.8 is the active supported LTS release).*
-- **Docker Hub Tag Lookup**: `26.8.39-alpine` (from `docs/evidence/docker_tags.txt`).
+- **Docker Hub Tag Lookup**: `26.8.39-alpine` (raw output in [docs/evidence/clickhouse_26_8_39_alpine_tag.txt](file:///Users/rajatmalik/MicroInsight/docs/evidence/clickhouse_26_8_39_alpine_tag.txt)):
+  `{"creator":5785480,"id":1407284323,"name":"26.8.39-alpine","repository":9419231,"tag_status":"active",...}`
 - **Pinned Image**: `clickhouse/clickhouse-server:26.8.39-alpine`.
 
 ### Core Runtime LTS Pins (Exact Patch)

@@ -128,6 +128,11 @@ To strictly isolate analytical workloads and prevent accidental data tampering, 
 3. `microinsight_worker`: `SELECT` privileges on `otel_spans` and `otel_metrics`; `INSERT` and `SELECT` privileges on rollup tables (`service_dependencies_windowed`, `service_metrics_1m`).
 4. `microinsight_admin`: Full DDL privileges, utilized solely during schema initialization and migrations.
 
+### Schema Management & Evolution Policy
+To maintain deterministic database states across production, staging, and local environments:
+- **PostgreSQL Schema Changes**: Managed exclusively via Alembic migrations executed by the one-shot `migrate` service (`alembic upgrade head`) connecting as `microinsight_migrator`. Table schemas, `FORCE ROW LEVEL SECURITY`, tenant isolation policies, `SECURITY DEFINER` pre-auth lookup functions, and runtime `GRANT`s are defined in migration versions (`backend/alembic/versions/`). Runtime services (`backend`, `worker`) connect strictly as `microinsight_app` (`NOSUPERUSER NOBYPASSRLS`).
+- **ClickHouse Schema Changes**: Initial schema definitions are established via `infra/clickhouse/init_db.sql` and environment-configured credentials via `infra/clickhouse/init_users.sh`. Subsequent analytical schema changes (e.g. adding columns, adjusting TTLs, altering rollups) are tracked in `infra/clickhouse/migrations/` and applied sequentially using `clickhouse-client` authenticated as `microinsight_admin` with `${CLICKHOUSE_ADMIN_PASSWORD}`. Runtime services (`microinsight_app`, `microinsight_worker`, `microinsight_ingest`) possess zero DDL privileges (`CREATE`, `DROP`, `TRUNCATE`, `ALTER TABLE ... DROP`) to prevent accidental schema modifications or data loss.
+
 ### ClickHouse Schemas & Time-Leading Sort Keys
 Primary sort keys lead with `(org_id, timestamp/start_time, ...)` to ensure that time-bounded analytical scans prune granules immediately.
 

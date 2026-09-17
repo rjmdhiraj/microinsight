@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -e
+
+clickhouse-client -n <<-EOSQL
+    CREATE USER IF NOT EXISTS microinsight_admin IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_ADMIN_PASSWORD}';
+    GRANT ALL ON *.* TO microinsight_admin WITH GRANT OPTION;
+
+    CREATE USER IF NOT EXISTS microinsight_ingest IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_INGEST_PASSWORD}';
+    GRANT INSERT ON microinsight_telemetry.otel_spans TO microinsight_ingest;
+    GRANT INSERT ON microinsight_telemetry.otel_logs TO microinsight_ingest;
+    GRANT INSERT ON microinsight_telemetry.otel_metrics TO microinsight_ingest;
+
+    CREATE USER IF NOT EXISTS microinsight_app IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_APP_PASSWORD}';
+    GRANT SELECT ON microinsight_telemetry.* TO microinsight_app;
+
+    CREATE USER IF NOT EXISTS microinsight_worker IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_WORKER_PASSWORD}';
+    GRANT SELECT ON microinsight_telemetry.otel_spans TO microinsight_worker;
+    GRANT SELECT ON microinsight_telemetry.otel_metrics TO microinsight_worker;
+    GRANT SELECT, INSERT, ALTER ON microinsight_telemetry.service_metrics_1m TO microinsight_worker;
+    GRANT SELECT, INSERT, ALTER ON microinsight_telemetry.service_dependencies_windowed TO microinsight_worker;
+EOSQL

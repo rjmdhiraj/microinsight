@@ -1,11 +1,12 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-18 (Scaffold & Registry Versions Verified)
+**Last updated:** 2026-11-18 (Docker Compose Hardening & Multi-Tenant Role Isolation)
 
 ## Completed (implemented AND tested)
 - **Architecture Specification (`docs/ARCHITECTURE.md` & `docs/BRIEF.md`)**:
   - Outlined target baseline stack (Python 3.12.16, Node.js 26.13.1 Active LTS, Next.js 16.4.6, React 19.3.1, Tailwind v4.3.5, FastAPI 0.163.2, SQLAlchemy 2.0.58, ClickHouse 26.8 LTS, Redis 7.4.12, pnpm 12.21.0).
+  - Documented schema evolution policy: PostgreSQL migrations executed by one-shot `migrate` service connecting as `microinsight_migrator`; ClickHouse DDLs executed as `microinsight_admin`.
   - Updated `docs/BRIEF.md` section 4 to the callee-first RCA definition: walking dependency graph callee-first to find the deepest anomalous callee that became anomalous first.
   - Formulated $C_{\text{temp}}$ with minimum onset over $\mathcal{S}_{\text{affected}} \setminus \{\text{candidate}\}$, defined the empty-set case ($C_{\text{temp}} = 1.0$ when candidate is sole anomalous service), and formalized sink definition with respect to the affected subgraph $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ vs full graph $\mathcal{G}$.
   - Recomputed ClickHouse primary sort keys to lead with `start_time` / `timestamp` for fast granule pruning; added time-hint requirement for trace lookups.
@@ -14,18 +15,28 @@
   - Hardened ingestion redaction: restricted Luhn checking to MII issuer-prefixed PANs, added sensitive key-name scrubbing and URL query parameter scrubbing, marked `db.statement` scrubbing best-effort, and specified buffer-full rejection with HTTP 429 and `Retry-After: 5`.
   - Fixed API route declaration order (static routes precede parameterized path matches) and updated ER diagram relationships for `ALERT_POLICIES` and `ALERT_DESTINATIONS`.
 - **Repo Scaffold, Docker Compose & Health Checks (`Task 2`)**:
-  - **Version Resolution & Evidence Files (`docs/VERSIONS.md` & `docs/evidence/`)**: All versions verified and backed by raw unedited evidence files captured with `tee`: `pip.txt`, `npm.txt`, `docker_tags.txt`, `clickhouse_support_table.txt`, `pip_check.txt`, `pip_audit_backend.txt`, `pip_audit_ai_engine.txt`, `pnpm_audit.txt`, `pnpm_audit_prod.txt`, and `container_image_scan.txt`.
-  - **ClickHouse LTS Support Verification**: Checked `https://raw.githubusercontent.com/ClickHouse/ClickHouse/master/SECURITY.md` line 19 (`| 26.8 | ✔️ |`). Pinned `clickhouse/clickhouse-server:26.8.39-alpine` (24.* and 25.* are marked EOL `❌`).
-  - **Runtime & Tooling Exact Pins**: Pinned Node.js `26.13.1` (Lithium Active LTS) in `.nvmrc`, `frontend/Dockerfile`, and `.github/workflows/ci.yml`. Pinned Python `3.12.16` in `backend/Dockerfile`, `ai-engine/Dockerfile`, and `.github/workflows/ci.yml`. Pinned package manager `pnpm` `12.21.0` with `pnpm-lock.yaml`.
-  - **SQLAlchemy 2.0.x vs 2.1.9**: Pinned `sqlalchemy==2.0.58` (latest 2.0.x patch on PyPI, preserving full compatibility with Alembic 1.20.1 and asyncpg 0.32.0; 2.1.9 is the 2.1 major branch with deprecations).
-  - **Protobuf Unpinned Separately**: Protobuf is managed transitively by `opentelemetry-proto==1.45.2`. `pip check` executed and verified clean (`No broken requirements found.`).
-  - **TypeScript 6.0.3 & Frontend Dependencies**: Pinned `typescript: 6.0.3` (newest 6.x release, resolving Next.js 16 build stability), `@types/node: 26.6.6` (matching Node 26 LTS), `eslint@10.15.0`, `vitest@5.1.1`, and `@playwright/test@1.65.1`.
-  - **Added Missing Packages**: Added `networkx==3.7`, `aiosmtplib==5.1.3` (async SMTP client), `argon2-cffi==25.1.0`, `uvicorn==0.54.0`, `ruff==0.17.5`, `mypy==2.4.1`, `testcontainers==4.15.0`, `pandas==3.1.1`, `scikit-learn==1.9.1`, `numpy==2.5.5`.
-  - **Security Audits**: Executed `pip-audit -r backend/requirements.txt` (0 vulnerabilities), `pip-audit -r ai-engine/requirements.txt` (0 vulnerabilities), `pnpm audit --prod` (0 vulnerabilities). Added `infra/scripts/scan_images.sh` for container image scans.
-  - **Monorepo Layout**: Created `backend/`, `frontend/`, `ai-engine/`, `infra/` (Postgres and ClickHouse DDLs, OTel collector config), and `tests/`.
-  - **Infrastructure DDLs**: Defined `infra/postgres/init_rls.sql` (all 16 tables, `FORCE ROW LEVEL SECURITY`, `microinsight_secdef_owner`, `SECURITY DEFINER` functions) and `infra/clickhouse/init_db.sql` (time-leading sort keys, `ReplacingMergeTree`, 90-day TTLs, roles `microinsight_ingest`, `microinsight_app`, `microinsight_worker`).
-  - **Health Endpoints & Tests**: Implemented `/healthz` and `/readyz` in FastAPI. Verified structural syntax and endpoint responses with pytest suite (`5 passed in 0.02s`). Verified Next.js build (`next build --webpack` compiled successfully in 2.3s).
-  - **Container Setup & Makefile**: Defined `docker-compose.yml`, `.github/workflows/ci.yml`, and `Makefile` (`make up`, `make down`, `make test`, `make audit`, `make scan-images`). Documented Docker Desktop requirement for live container orchestration on macOS.
+  - **Docker Compose Hardening (`docker-compose.yml`)**:
+    - Bound all published service ports to `127.0.0.1` (`5432`, `8123`, `9000`, `6379`, `8000`, `3000`).
+    - Enforced mandatory password inputs using `${VAR:?}` for PostgreSQL, ClickHouse, and Redis.
+    - Added one-shot `migrate` service (`alembic upgrade head`) connecting as `microinsight_migrator`.
+    - Configured `backend` and `worker` to connect as `microinsight_app` (`NOSUPERUSER NOBYPASSRLS`).
+    - Fixed backend healthcheck to use standard library `python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"` (guaranteed to work inside slim image without relying on curl or IPv6 localhost resolution).
+    - Added full DB, ClickHouse, and Redis credentials to `worker`, along with healthcheck script (`ai-engine/healthcheck.py`).
+    - Configured frontend with same-origin Next.js rewrites in `frontend/next.config.ts`, proxied server-side via `API_INTERNAL_URL=http://backend:8000`, removing `NEXT_PUBLIC_API_URL`.
+  - **PostgreSQL Role & RLS Separation**:
+    - Kept role creation ONLY in `infra/postgres/init_rls.sql` (`microinsight_secdef_owner`, `microinsight_migrator`, `microinsight_app`) and `infra/postgres/init_roles.sh` with env-provided passwords.
+    - Moved all tables, `FORCE ROW LEVEL SECURITY`, tenant isolation policies, `SECURITY DEFINER` pre-auth lookup functions, and runtime grants into Alembic migration `backend/alembic/versions/0001_initial_rls_schema.py`.
+    - Added automated test (`tests/test_postgres_roles.py`) that strictly asserts runtime role has `rolsuper=False` and `rolbypassrls=False`.
+  - **ClickHouse Role & Credential Separation**:
+    - Initialized distinct user credentials via `infra/clickhouse/init_users.sh` from env vars: `microinsight_admin`, `microinsight_ingest`, `microinsight_app`, and `microinsight_worker`.
+    - Documented schema evolution policy in `docs/ARCHITECTURE.md`.
+  - **Version Resolution & Evidence Files (`docs/VERSIONS.md` & `docs/evidence/`)**:
+    - All pins backed by raw evidence files: `pip.txt`, `npm.txt`, `docker_tags.txt`, `clickhouse_support_table.txt`, `clickhouse_26_8_39_alpine_tag.txt`, `pip_check.txt`, `pip_audit_backend.txt`, `pip_audit_ai_engine.txt`, `pnpm_audit.txt`, `pnpm_audit_prod.txt`, and `container_image_scan.txt`.
+    - Pinned ClickHouse `26.8.39-alpine` (LTS 26.8 from `SECURITY.md` line 19).
+    - Pinned Node.js `26.13.1` (Active LTS) and Python `3.12.16` (exact patch).
+    - Pinned `typescript: 6.0.3` (newest 6.x release, resolving Next.js 16 build stability).
+  - **Test Suite**: 8/8 tests passing (`pytest tests/ -v` in 0.04s).
+  - **Security Audits**: Executed `pip-audit -r backend/requirements.txt` (0 vulnerabilities), `pip-audit -r ai-engine/requirements.txt` (0 vulnerabilities), `pnpm audit --prod` (0 vulnerabilities).
 
 ## In progress
 - (none yet)
