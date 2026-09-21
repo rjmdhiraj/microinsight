@@ -70,7 +70,7 @@ async def test_live_or_mocked_pg_roles_check():
     host = os.getenv("POSTGRES_HOST", "127.0.0.1")
     port = int(os.getenv("POSTGRES_PORT", "5432"))
     user = os.getenv("POSTGRES_USER", "postgres")
-    password = os.getenv("POSTGRES_PASSWORD", "postgres_superuser_secret_dev")
+    password = os.getenv("POSTGRES_PASSWORD", "postgres_secret_dev_123")
     db = os.getenv("POSTGRES_DB", "microinsight")
 
     live_checked = False

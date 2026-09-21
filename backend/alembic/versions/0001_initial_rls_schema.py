@@ -15,9 +15,46 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def split_sql(sql: str) -> list[str]:
+    statements = []
+    i = 0
+    n = len(sql)
+    start = 0
+    while i < n:
+        if sql[i:i+2] == '--':
+            nl = sql.find('\n', i)
+            i = nl + 1 if nl != -1 else n
+            continue
+        if sql[i] == '$':
+            next_dollar = sql.find('$', i + 1)
+            if next_dollar != -1 and (next_dollar - i) < 30:
+                tag = sql[i:next_dollar + 1]
+                inner = tag[1:-1]
+                if all(c.isalnum() or c == '_' for c in inner):
+                    closing_tag = sql.find(tag, next_dollar + 1)
+                    if closing_tag != -1:
+                        i = closing_tag + len(tag)
+                        continue
+        if sql[i] == ';':
+            stmt = sql[start:i].strip()
+            if stmt:
+                statements.append(stmt)
+            start = i + 1
+        i += 1
+    rem = sql[start:].strip()
+    if rem:
+        statements.append(rem)
+    return statements
+
+
+def execute_sql(sql_text: str) -> None:
+    for stmt in split_sql(sql_text):
+        op.execute(stmt)
+
+
 def upgrade() -> None:
     # 1. Exempt (Global) Tables
-    op.execute("""
+    execute_sql("""
     CREATE TABLE IF NOT EXISTS organizations (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         name VARCHAR(255) NOT NULL,
@@ -61,7 +98,7 @@ def upgrade() -> None:
     """)
 
     # 2. Tenant-Scoped Tables
-    op.execute("""
+    execute_sql("""
     CREATE TABLE IF NOT EXISTS organization_members (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -201,7 +238,7 @@ def upgrade() -> None:
     """)
 
     # 3. Enable and Force RLS with Tenant Isolation Policies
-    op.execute("""
+    execute_sql("""
     DO $$
     DECLARE
         tbl TEXT;
@@ -223,7 +260,9 @@ def upgrade() -> None:
     """)
 
     # 4. Security Definer Functions (owned by microinsight_secdef_owner)
-    op.execute("""
+    execute_sql("""
+    GRANT ALL ON SCHEMA public TO microinsight_secdef_owner;
+
     CREATE OR REPLACE FUNCTION lookup_api_key(p_key_hash TEXT)
     RETURNS TABLE(org_id UUID, key_id UUID, is_active BOOLEAN)
     SECURITY DEFINER
@@ -315,7 +354,7 @@ def upgrade() -> None:
     """)
 
     # 5. Grants to microinsight_app
-    op.execute("""
+    execute_sql("""
     GRANT USAGE ON SCHEMA public TO microinsight_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO microinsight_app;
     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO microinsight_app;
@@ -336,7 +375,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("""
+    execute_sql("""
     DROP FUNCTION IF EXISTS list_active_org_ids();
     DROP FUNCTION IF EXISTS list_user_memberships(UUID);
     DROP FUNCTION IF EXISTS accept_invitation(TEXT, UUID, TEXT);

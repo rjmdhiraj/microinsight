@@ -27,6 +27,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
 
     GRANT ALL ON DATABASE "$POSTGRES_DB" TO microinsight_migrator;
     GRANT ALL ON SCHEMA public TO microinsight_migrator;
+    GRANT ALL ON SCHEMA public TO microinsight_secdef_owner;
     GRANT microinsight_secdef_owner TO microinsight_migrator;
     GRANT microinsight_secdef_owner TO "$POSTGRES_USER";
 EOSQL

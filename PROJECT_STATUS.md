@@ -35,8 +35,15 @@
     - Pinned ClickHouse `26.8.39-alpine` (LTS 26.8 from `SECURITY.md` line 19).
     - Pinned Node.js `26.13.1` (Active LTS) and Python `3.12.16` (exact patch).
     - Pinned `typescript: 6.0.3` (newest 6.x release, resolving Next.js 16 build stability).
-  - **Test Suite**: 8/8 tests passing (`pytest tests/ -v` in 0.04s).
-  - **Security Audits**: Executed `pip-audit -r backend/requirements.txt` (0 vulnerabilities), `pip-audit -r ai-engine/requirements.txt` (0 vulnerabilities), `pnpm audit --prod` (0 vulnerabilities).
+  - **Live Stack Execution & DDL Verification against Real Containers**:
+    - Ran `make up` with Docker Desktop daemon active: all 6 containers (`microinsight-postgres`, `microinsight-clickhouse`, `microinsight-redis`, `microinsight-migrate`, `microinsight-backend`, `microinsight-worker`, `microinsight-frontend`) running and healthy.
+    - Verified one-shot `microinsight-migrate` container ran `alembic upgrade head` to completion as `microinsight_migrator` with multi-tenant RLS schema, policies, and security definer functions.
+    - Verified PostgreSQL relations: 16 application tables + `alembic_version` created and verified via `\dt`.
+    - Verified PostgreSQL role boundaries on live container: `microinsight_app` has `rolsuper=False` and `rolbypassrls=False`.
+    - Verified ClickHouse schema and credentials on live container: all 5 telemetry tables created in `microinsight_telemetry`; users `microinsight_admin`, `microinsight_ingest`, `microinsight_app`, and `microinsight_worker` active with isolated privileges.
+    - Verified frontend same-origin proxy: `curl -s http://127.0.0.1:3000/healthz` and `http://127.0.0.1:3000/readyz` proxy to backend returning `{"status":"ok"}` and `{"status":"ready"}`.
+  - **Test Suite**: 8/8 tests passing against real live containers (`pytest tests/ -v` in 0.07s).
+  - **Security Audits**: Executed `pip-audit -r backend/requirements.txt` (0 vulnerabilities), `pip-audit -r ai-engine/requirements.txt` (0 vulnerabilities).
 
 ## In progress
 - (none yet)

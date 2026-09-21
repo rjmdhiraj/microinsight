@@ -1,9 +1,17 @@
 import asyncio
 import logging
+import os
 from arq.connections import RedisSettings
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ai_engine_worker")
+
+
+def get_redis_settings() -> RedisSettings:
+    host = os.getenv("REDIS_HOST", "localhost")
+    port = int(os.getenv("REDIS_PORT", "6379"))
+    password = os.getenv("REDIS_PASSWORD") or None
+    return RedisSettings(host=host, port=port, password=password)
 
 
 async def startup(ctx):
@@ -30,7 +38,7 @@ class WorkerSettings:
     functions = [aggregate_dependencies_task, evaluate_anomalies_task]
     on_startup = startup
     on_shutdown = shutdown
-    redis_settings = RedisSettings(host="localhost", port=6379)
+    redis_settings = get_redis_settings()
 
 
 if __name__ == "__main__":

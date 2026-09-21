@@ -21,4 +21,5 @@ END
 $$;
 
 GRANT ALL ON SCHEMA public TO microinsight_migrator;
+GRANT ALL ON SCHEMA public TO microinsight_secdef_owner;
 GRANT microinsight_secdef_owner TO microinsight_migrator;
