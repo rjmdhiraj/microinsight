@@ -14,7 +14,7 @@
   - Excluded client spans with downstream server spans in inferred-node query via `LEFT ANTI JOIN`.
   - Hardened ingestion redaction: restricted Luhn checking to MII issuer-prefixed PANs, added sensitive key-name scrubbing and URL query parameter scrubbing, marked `db.statement` scrubbing best-effort, and specified buffer-full rejection with HTTP 429 and `Retry-After: 5`.
   - Fixed API route declaration order (static routes precede parameterized path matches) and updated ER diagram relationships for `ALERT_POLICIES` and `ALERT_DESTINATIONS`.
-- **Repo Scaffold, Docker Compose & Health Checks (`Task 2`)**:
+- **Repo Scaffold, Docker Compose & Health Checks (`Task 2`) [infrastructure running, tenant tests pending]**:
   - **Docker Compose Hardening (`docker-compose.yml`)**:
     - Bound all published service ports to `127.0.0.1` (`5432`, `8123`, `9000`, `6379`, `8000`, `3000`).
     - Enforced mandatory password inputs using `${VAR:?}` for PostgreSQL, ClickHouse, and Redis.

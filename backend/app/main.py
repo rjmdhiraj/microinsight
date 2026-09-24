@@ -7,6 +7,16 @@ import clickhouse_connect
 import redis.asyncio as aioredis
 
 from app.config import settings
+from app.schemas import (
+    ServiceItem,
+    ServiceDetail,
+    ServiceListResponse,
+    ServiceTopologyResponse,
+    AnomalyListResponse,
+    IncidentListResponse,
+    IncidentDetailResponse,
+    OverviewSeriesResponse,
+)
 
 app = FastAPI(
     title="MicroInsight Core API & Ingest Gateway",
@@ -118,3 +128,84 @@ async def root():
         "status": "online",
         "documentation": "/docs"
     }
+
+
+# ============================================================================
+# Core Observability & RCA API Endpoints (Type Schema Registry)
+# ============================================================================
+
+@app.get(
+    "/api/v1/services/topology",
+    response_model=ServiceTopologyResponse,
+    tags=["Services & Topology"],
+    summary="Get service dependency graph with runtime edge metrics"
+)
+async def get_service_topology():
+    """Returns directed dependency topology with inferred nodes and runtime edge rates."""
+    raise NotImplementedError("Live topology query will be wired in future task")
+
+
+@app.get(
+    "/api/v1/services",
+    response_model=ServiceListResponse,
+    tags=["Services & Topology"],
+    summary="List registered and discovered microservices"
+)
+async def list_services():
+    """Lists services with current rolling error rates, p95 latencies, and status."""
+    raise NotImplementedError("Live services query will be wired in future task")
+
+
+@app.get(
+    "/api/v1/services/{service_id}",
+    response_model=ServiceDetail,
+    tags=["Services & Topology"],
+    summary="Get service details and dependency connections"
+)
+async def get_service_detail(service_id: str):
+    """Fetches single service details, callers, and callee dependencies."""
+    raise NotImplementedError("Live service detail query will be wired in future task")
+
+
+@app.get(
+    "/api/v1/anomalies",
+    response_model=AnomalyListResponse,
+    tags=["Anomalies"],
+    summary="List statistical anomalies detected by AI engine"
+)
+async def list_anomalies():
+    """Lists recent statistical anomalies evaluated via rolling median and MAD."""
+    raise NotImplementedError("Live anomaly list will be wired in future task")
+
+
+@app.get(
+    "/api/v1/incidents",
+    response_model=IncidentListResponse,
+    tags=["Incidents & RCA"],
+    summary="List incidents with severity and confidence scores"
+)
+async def list_incidents():
+    """Lists active and historical incidents with heuristic RCA confidence scores."""
+    raise NotImplementedError("Live incident list will be wired in future task")
+
+
+@app.get(
+    "/api/v1/incidents/{incident_id}",
+    response_model=IncidentDetailResponse,
+    tags=["Incidents & RCA"],
+    summary="Get incident diagnosis with multi-tiered evidence"
+)
+async def get_incident_detail(incident_id: str):
+    """Fetches root cause hypothesis, categorized evidence, anomalies, and exemplar traces."""
+    raise NotImplementedError("Live incident detail will be wired in future task")
+
+
+@app.get(
+    "/api/v1/overview/series",
+    response_model=OverviewSeriesResponse,
+    tags=["Overview"],
+    summary="Aggregated time-series metrics for overview dashboard"
+)
+async def get_overview_series(time_range: str = "1h"):
+    """Fetches time-series data for RPS, error rate, p95 latency, availability, and active incidents."""
+    raise NotImplementedError("Live overview series will be wired in future task")

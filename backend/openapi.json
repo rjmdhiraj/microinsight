@@ -1,0 +1,1285 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MicroInsight Core API & Ingest Gateway",
+    "description": "Explainable observability and root-cause analysis platform",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Healthz",
+        "description": "Liveness probe: returns 200 OK if the FastAPI process is alive.",
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Readyz",
+        "description": "Readiness probe: validates connectivity to PostgreSQL, ClickHouse, and Redis.\nReturns 200 if all services are reachable, or 503 if any service check fails.",
+        "operationId": "readyz_readyz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "summary": "Root",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/topology": {
+      "get": {
+        "tags": [
+          "Services & Topology"
+        ],
+        "summary": "Get service dependency graph with runtime edge metrics",
+        "description": "Returns directed dependency topology with inferred nodes and runtime edge rates.",
+        "operationId": "get_service_topology_api_v1_services_topology_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTopologyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services": {
+      "get": {
+        "tags": [
+          "Services & Topology"
+        ],
+        "summary": "List registered and discovered microservices",
+        "description": "Lists services with current rolling error rates, p95 latencies, and status.",
+        "operationId": "list_services_api_v1_services_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/services/{service_id}": {
+      "get": {
+        "tags": [
+          "Services & Topology"
+        ],
+        "summary": "Get service details and dependency connections",
+        "description": "Fetches single service details, callers, and callee dependencies.",
+        "operationId": "get_service_detail_api_v1_services__service_id__get",
+        "parameters": [
+          {
+            "name": "service_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Service Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anomalies": {
+      "get": {
+        "tags": [
+          "Anomalies"
+        ],
+        "summary": "List statistical anomalies detected by AI engine",
+        "description": "Lists recent statistical anomalies evaluated via rolling median and MAD.",
+        "operationId": "list_anomalies_api_v1_anomalies_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents": {
+      "get": {
+        "tags": [
+          "Incidents & RCA"
+        ],
+        "summary": "List incidents with severity and confidence scores",
+        "description": "Lists active and historical incidents with heuristic RCA confidence scores.",
+        "operationId": "list_incidents_api_v1_incidents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents/{incident_id}": {
+      "get": {
+        "tags": [
+          "Incidents & RCA"
+        ],
+        "summary": "Get incident diagnosis with multi-tiered evidence",
+        "description": "Fetches root cause hypothesis, categorized evidence, anomalies, and exemplar traces.",
+        "operationId": "get_incident_detail_api_v1_incidents__incident_id__get",
+        "parameters": [
+          {
+            "name": "incident_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Incident Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/overview/series": {
+      "get": {
+        "tags": [
+          "Overview"
+        ],
+        "summary": "Aggregated time-series metrics for overview dashboard",
+        "description": "Fetches time-series data for RPS, error rate, p95 latency, availability, and active incidents.",
+        "operationId": "get_overview_series_api_v1_overview_series_get",
+        "parameters": [
+          {
+            "name": "time_range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "1h",
+              "title": "Time Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewSeriesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnomalyItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Unique anomaly detection event ID"
+          },
+          "service_id": {
+            "type": "string",
+            "title": "Service Id",
+            "description": "Affected service ID"
+          },
+          "service_name": {
+            "type": "string",
+            "title": "Service Name",
+            "description": "Affected canonical service name"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/AnomalyMetric",
+            "description": "Metric key triggering statistical anomaly"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AnomalySeverity",
+            "description": "Severity computed from MAD multiple"
+          },
+          "onset_time": {
+            "type": "string",
+            "title": "Onset Time",
+            "description": "ISO 8601 earliest onset timestamp (t_onset)"
+          },
+          "observed_value": {
+            "type": "number",
+            "title": "Observed Value",
+            "description": "Current observed anomalous metric value"
+          },
+          "baseline_median": {
+            "type": "number",
+            "title": "Baseline Median",
+            "description": "Rolling baseline median over matching time buckets"
+          },
+          "deviation_mad_multiple": {
+            "type": "number",
+            "title": "Deviation Mad Multiple",
+            "description": "Robust z-score: |x - median| / (1.4826 * MAD)"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "description": "Unit of measurement (ms, %, req/s, MB)",
+            "default": "ms"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "description": "True if anomaly persists in current 1-minute bucket",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "service_id",
+          "service_name",
+          "metric",
+          "severity",
+          "onset_time",
+          "observed_value",
+          "baseline_median",
+          "deviation_mad_multiple"
+        ],
+        "title": "AnomalyItem"
+      },
+      "AnomalyListResponse": {
+        "properties": {
+          "anomalies": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyItem"
+            },
+            "type": "array",
+            "title": "Anomalies"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "anomalies",
+          "total"
+        ],
+        "title": "AnomalyListResponse"
+      },
+      "AnomalyMetric": {
+        "type": "string",
+        "enum": [
+          "latency_p95",
+          "error_rate",
+          "throughput_rps",
+          "memory_bytes",
+          "cpu_usage"
+        ],
+        "title": "AnomalyMetric"
+      },
+      "AnomalySeverity": {
+        "type": "string",
+        "enum": [
+          "critical",
+          "warning",
+          "info"
+        ],
+        "title": "AnomalySeverity"
+      },
+      "EvidenceItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Unique evidence ID"
+          },
+          "evidence_type": {
+            "$ref": "#/components/schemas/EvidenceType",
+            "description": "Evidence classification tier"
+          },
+          "source": {
+            "$ref": "#/components/schemas/EvidenceSource",
+            "description": "Telemetry source modality"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Concise human-readable evidence title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Detailed factual explanation"
+          },
+          "observed_at": {
+            "type": "string",
+            "title": "Observed At",
+            "description": "ISO 8601 occurrence timestamp"
+          },
+          "payload_reference": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Payload Reference",
+            "description": "Pointers to trace_id, span_id, log_id, or metric window"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "evidence_type",
+          "source",
+          "title",
+          "description",
+          "observed_at"
+        ],
+        "title": "EvidenceItem"
+      },
+      "EvidenceSource": {
+        "type": "string",
+        "enum": [
+          "metric",
+          "log",
+          "trace",
+          "graph"
+        ],
+        "title": "EvidenceSource"
+      },
+      "EvidenceType": {
+        "type": "string",
+        "enum": [
+          "observed_fact",
+          "correlated_evidence",
+          "inferred_hypothesis",
+          "suggested_remediation"
+        ],
+        "title": "EvidenceType"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service"
+        ],
+        "title": "HealthResponse"
+      },
+      "IncidentDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Unique incident identifier"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Incident title summarizing issue"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IncidentStatus",
+            "description": "Current incident workflow state",
+            "default": "active"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/IncidentSeverity",
+            "description": "Incident severity level"
+          },
+          "root_cause_service": {
+            "type": "string",
+            "title": "Root Cause Service",
+            "description": "Identified candidate root cause service"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "description": "Heuristic RCA confidence score"
+          },
+          "confidence_label": {
+            "type": "string",
+            "title": "Confidence Label",
+            "description": "'High Confidence' | 'Moderate Confidence' | 'Further investigation required'"
+          },
+          "affected_services": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Services",
+            "description": "List of services experiencing cascade anomalies"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "description": "ISO 8601 incident detection start time"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At",
+            "description": "ISO 8601 incident resolution time"
+          },
+          "hypothesis": {
+            "$ref": "#/components/schemas/IncidentHypothesis"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItem"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "Categorized evidence items"
+          },
+          "related_anomalies": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyItem"
+            },
+            "type": "array",
+            "title": "Related Anomalies",
+            "description": "Statistical anomalies linked to this incident"
+          },
+          "supporting_logs": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Supporting Logs",
+            "description": "Top correlated error logs"
+          },
+          "relevant_traces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Relevant Traces",
+            "description": "Exemplar trace IDs illustrating failure path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "severity",
+          "root_cause_service",
+          "confidence",
+          "confidence_label",
+          "affected_services",
+          "started_at",
+          "hypothesis"
+        ],
+        "title": "IncidentDetailResponse"
+      },
+      "IncidentHypothesis": {
+        "properties": {
+          "candidate_service": {
+            "type": "string",
+            "title": "Candidate Service",
+            "description": "Suspected root cause service or infrastructure node"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "description": "Deterministic heuristic confidence score C in [0.0, 1.0]"
+          },
+          "confidence_breakdown": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Confidence Breakdown",
+            "description": "Score components: c_temporal, c_graph, c_log, c_metric"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation",
+            "description": "Deterministic explainable reasoning chain"
+          },
+          "is_conclusive": {
+            "type": "boolean",
+            "title": "Is Conclusive",
+            "description": "True if confidence >= 0.5. False indicates 'Further investigation required'"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidate_service",
+          "confidence",
+          "confidence_breakdown",
+          "explanation",
+          "is_conclusive"
+        ],
+        "title": "IncidentHypothesis"
+      },
+      "IncidentItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Unique incident identifier"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Incident title summarizing issue"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IncidentStatus",
+            "description": "Current incident workflow state",
+            "default": "active"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/IncidentSeverity",
+            "description": "Incident severity level"
+          },
+          "root_cause_service": {
+            "type": "string",
+            "title": "Root Cause Service",
+            "description": "Identified candidate root cause service"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "description": "Heuristic RCA confidence score"
+          },
+          "confidence_label": {
+            "type": "string",
+            "title": "Confidence Label",
+            "description": "'High Confidence' | 'Moderate Confidence' | 'Further investigation required'"
+          },
+          "affected_services": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Services",
+            "description": "List of services experiencing cascade anomalies"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "description": "ISO 8601 incident detection start time"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At",
+            "description": "ISO 8601 incident resolution time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "severity",
+          "root_cause_service",
+          "confidence",
+          "confidence_label",
+          "affected_services",
+          "started_at"
+        ],
+        "title": "IncidentItem"
+      },
+      "IncidentListResponse": {
+        "properties": {
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentItem"
+            },
+            "type": "array",
+            "title": "Incidents"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "incidents",
+          "total"
+        ],
+        "title": "IncidentListResponse"
+      },
+      "IncidentSeverity": {
+        "type": "string",
+        "enum": [
+          "critical",
+          "major",
+          "minor"
+        ],
+        "title": "IncidentSeverity"
+      },
+      "IncidentStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "acknowledged",
+          "resolved",
+          "reopened"
+        ],
+        "title": "IncidentStatus"
+      },
+      "NodeType": {
+        "type": "string",
+        "enum": [
+          "service",
+          "database",
+          "cache",
+          "external"
+        ],
+        "title": "NodeType"
+      },
+      "OverviewSeriesResponse": {
+        "properties": {
+          "time_range": {
+            "type": "string",
+            "title": "Time Range",
+            "description": "Selected query duration (e.g. 1h, 6h, 24h, 7d)",
+            "default": "1h"
+          },
+          "step_seconds": {
+            "type": "integer",
+            "title": "Step Seconds",
+            "description": "Bucket resolution in seconds",
+            "default": 60
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewTimeSeriesPoint"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points"
+        ],
+        "title": "OverviewSeriesResponse"
+      },
+      "OverviewTimeSeriesPoint": {
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp",
+            "description": "ISO 8601 bucket timestamp"
+          },
+          "rps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Rps",
+            "description": "Requests per second"
+          },
+          "error_rate": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Error Rate",
+            "description": "Error rate percentage"
+          },
+          "p95_latency_ms": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95 Latency Ms",
+            "description": "p95 latency in milliseconds"
+          },
+          "availability": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Availability",
+            "description": "System-wide availability percentage"
+          },
+          "active_incidents": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Incidents",
+            "description": "Count of concurrently active incidents",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "timestamp",
+          "rps",
+          "error_rate",
+          "p95_latency_ms",
+          "availability"
+        ],
+        "title": "OverviewTimeSeriesPoint"
+      },
+      "ReadinessResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "checks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "ReadinessResponse"
+      },
+      "ServiceDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Unique service identifier"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Canonical service name"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "description": "Environment tier (production, staging)",
+            "default": "production"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Current derived health status"
+          },
+          "error_rate": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Error Rate",
+            "description": "Rolling 5-minute error rate percentage"
+          },
+          "p95_latency_ms": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95 Latency Ms",
+            "description": "p95 latency in milliseconds"
+          },
+          "throughput_rps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Throughput Rps",
+            "description": "Current throughput in requests per second"
+          },
+          "instance_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Instance Count",
+            "description": "Active running container/pod instances",
+            "default": 1
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "description": "ISO 8601 registration timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "description": "ISO 8601 last telemetry update timestamp"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dependencies",
+            "description": "Downstream services called by this service"
+          },
+          "callers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Callers",
+            "description": "Upstream services calling this service"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "error_rate",
+          "p95_latency_ms",
+          "throughput_rps",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ServiceDetail"
+      },
+      "ServiceItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Unique service identifier"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Canonical service name"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "description": "Environment tier (production, staging)",
+            "default": "production"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Current derived health status"
+          },
+          "error_rate": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Error Rate",
+            "description": "Rolling 5-minute error rate percentage"
+          },
+          "p95_latency_ms": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95 Latency Ms",
+            "description": "p95 latency in milliseconds"
+          },
+          "throughput_rps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Throughput Rps",
+            "description": "Current throughput in requests per second"
+          },
+          "instance_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Instance Count",
+            "description": "Active running container/pod instances",
+            "default": 1
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "description": "ISO 8601 registration timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "description": "ISO 8601 last telemetry update timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "error_rate",
+          "p95_latency_ms",
+          "throughput_rps",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ServiceItem"
+      },
+      "ServiceListResponse": {
+        "properties": {
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceItem"
+            },
+            "type": "array",
+            "title": "Services"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "services",
+          "total"
+        ],
+        "title": "ServiceListResponse"
+      },
+      "ServiceStatus": {
+        "type": "string",
+        "enum": [
+          "healthy",
+          "degraded",
+          "critical",
+          "unknown",
+          "maintenance"
+        ],
+        "title": "ServiceStatus"
+      },
+      "ServiceTopologyResponse": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "window_start": {
+            "type": "string",
+            "title": "Window Start",
+            "description": "ISO 8601 evaluation window start"
+          },
+          "window_end": {
+            "type": "string",
+            "title": "Window End",
+            "description": "ISO 8601 evaluation window end"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nodes",
+          "edges",
+          "window_start",
+          "window_end"
+        ],
+        "title": "ServiceTopologyResponse"
+      },
+      "TopologyEdge": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Edge identifier (source->target)"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Caller node ID"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "description": "Callee node ID"
+          },
+          "call_volume": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Call Volume",
+            "description": "Total call count in window",
+            "default": 0
+          },
+          "throughput_rps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Throughput Rps",
+            "description": "Call rate in RPS",
+            "default": 0.0
+          },
+          "error_rate": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Error Rate",
+            "description": "Call error percentage",
+            "default": 0.0
+          },
+          "p95_latency_ms": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95 Latency Ms",
+            "description": "p95 round-trip latency in ms",
+            "default": 0.0
+          },
+          "is_anomalous": {
+            "type": "boolean",
+            "title": "Is Anomalous",
+            "description": "True if edge latency or error rate is statistically anomalous",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "target"
+        ],
+        "title": "TopologyEdge"
+      },
+      "TopologyNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Node identifier (e.g. service name or db cluster)"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Display label"
+          },
+          "type": {
+            "$ref": "#/components/schemas/NodeType",
+            "description": "Service or inferred DB/cache/external node",
+            "default": "service"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Derived health status",
+            "default": "healthy"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment",
+            "description": "Environment tier",
+            "default": "production"
+          },
+          "throughput_rps": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Throughput Rps",
+            "description": "Aggregate RPS through node",
+            "default": 0.0
+          },
+          "error_rate": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Error Rate",
+            "description": "Node error rate percentage",
+            "default": 0.0
+          },
+          "p95_latency_ms": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95 Latency Ms",
+            "description": "p95 execution duration in ms",
+            "default": 0.0
+          },
+          "is_inferred": {
+            "type": "boolean",
+            "title": "Is Inferred",
+            "description": "True if inferred from span attributes (db.system, peer.service)",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TopologyNode"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}
