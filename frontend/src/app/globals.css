@@ -21,11 +21,6 @@
   --color-text-tertiary-dark: #6E6E73;
   --color-accent-dark: #2997FF;
 
-  --color-status-healthy: #30D158;
-  --color-status-degraded: #FF9F0A;
-  --color-status-critical: #FF453A;
-  --color-status-unknown: #8E8E93;
-
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -33,26 +28,92 @@
 }
 
 :root {
-  --background: var(--color-bg-light);
-  --foreground: var(--color-text-light);
-  --surface: var(--color-surface-light);
-  --border: var(--color-border-light);
+  --background: #FFFFFF;
+  --background-subtle: #FAFAF8;
+  --surface: #F5F5F7;
+  --surface-raised: #FFFFFF;
+  --surface-overlay: rgba(255, 255, 255, 0.85);
+  --border: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.05);
+  --color-text-primary: #1D1D1F;
+  --color-text-secondary: #6E6E73;
+  --color-text-tertiary: #8E8E93;
+  --accent: #0071E3;
+  --accent-muted: rgba(0, 113, 227, 0.10);
+
+  /* Status Tokens */
+  --status-healthy: #30B350;
+  --status-degraded: #E08A00;
+  --status-critical: #E5383B;
+  --status-unknown: #8E8E93;
+  --status-maintenance: #5E7CE2;
+
+  /* Evidence Tokens */
+  --evidence-observed: #1D1D1F;
+  --evidence-correlated: #0071E3;
+  --evidence-hypothesis: #E08A00;
+  --evidence-remediation: #30B350;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: var(--color-bg-dark);
-    --foreground: var(--color-text-dark);
-    --surface: var(--color-surface-dark);
-    --border: var(--color-border-dark);
-  }
+.dark {
+  --background: #0B0B0D;
+  --background-subtle: #111113;
+  --surface: #1C1C1E;
+  --surface-raised: #2C2C2E;
+  --surface-overlay: rgba(28, 28, 30, 0.85);
+  --border: rgba(255, 255, 255, 0.10);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --color-text-primary: #F5F5F7;
+  --color-text-secondary: #A1A1A6;
+  --color-text-tertiary: #6E6E73;
+  --accent: #2997FF;
+  --accent-muted: rgba(41, 151, 255, 0.15);
+
+  /* Status Tokens */
+  --status-healthy: #30D158;
+  --status-degraded: #FF9F0A;
+  --status-critical: #FF453A;
+  --status-unknown: #8E8E93;
+  --status-maintenance: #5E7CE2;
+
+  /* Evidence Tokens */
+  --evidence-observed: #F5F5F7;
+  --evidence-correlated: #2997FF;
+  --evidence-hypothesis: #FF9F0A;
+  --evidence-remediation: #30D158;
+}
+
+/* Glass Surface Utility */
+.glass-panel {
+  background-color: var(--surface-overlay);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--border);
 }
 
 body {
   background-color: var(--background);
-  color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--color-text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Geist", "Inter", "Segoe UI", Roboto, sans-serif;
   font-variant-numeric: tabular-nums;
   margin: 0;
   padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-tertiary);
 }

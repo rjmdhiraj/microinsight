@@ -4,6 +4,32 @@
 **Last updated:** 2026-11-18 (Docker Compose Hardening & Multi-Tenant Role Isolation)
 
 ## Completed (implemented AND tested)
+- **UI Foundation: Tokens, App Shell, Cmd+K & Mock API Layer (`docs/DESIGN.md` Steps 1-2)**:
+  - **OpenAPI & TypeScript Contracts**:
+    - Exported OpenAPI 3.1.0 specification (`backend/openapi.json` & `docs/openapi.json`) from FastAPI Pydantic models covering `services`, `topology`, `anomalies`, `incidents` (with evidence tiers and confidence scores), and `overview` time-series metrics.
+    - Generated end-to-end typed TypeScript interfaces in `frontend/src/types/api.ts` from the OpenAPI spec.
+  - **Data Honesty & Typed Mock API Layer**:
+    - Built typed mock client in `frontend/src/lib/mock-api.ts` and fixtures in `frontend/src/lib/mock-data.ts`.
+    - Included realistic incidents covering all confidence tiers:
+      - High confidence ($C = 0.94$, Green badge): `Checkout failure: PostgreSQL connection pool exhaustion on payment-db` with direct callee link, query timeouts, and pool exhaustion log evidence.
+      - Moderate confidence ($C = 0.68$, Amber badge): `Auth token verification latency correlated with Redis memory pressure` with telemetry metric correlation.
+      - Low confidence ($C = 0.38$, Gray badge): `Intermittent 503 gateway drops with sparse trace evidence` labeled "Further investigation required".
+    - Included 5-service dependency topology (`api-gateway`, `order-service`, `payment-service`, `auth-service`, `notification-service`) plus inferred database (`checkout-db` PostgreSQL) and cache (`redis-session` Redis) nodes.
+    - Implemented visible, prominent `SampleDataBadge` (pill and banner variants) displayed across mock-backed screens.
+  - **Design System Tokens (`frontend/src/app/globals.css`)**:
+    - Implemented full design token scale per `docs/DESIGN.md` for both Light and Dark modes: surfaces, text, borders, accent palette, status tokens (`status-healthy`, `status-degraded`, `status-critical`), evidence confidence tokens (`evidence-high`, `evidence-medium`, `evidence-low`), typography, and frosted glass panels (`glass-panel`).
+    - Configured `ThemeProvider` with localStorage persistence and system color preference fallback.
+  - **App Shell Components & Navigation**:
+    - Collapsible sidebar (`Sidebar`) with workspace switcher, grouped navigation sections (WORKSPACE, OBSERVABILITY, INTELLIGENCE, OPERATIONS, MANAGEMENT), counter badges, and active state indicators.
+    - Top bar (`TopBar`) with breadcrumb path, environment selector dropdown (`production`, `staging`, `development`), time range selector (`Last 15m`, `Last 1h`, `Last 6h`, `Last 24h`, `Last 7d`), unread notifications indicator, quick search input, and Light/Dark toggle.
+    - Global Command Palette (`CommandPalette`) invoked via `Cmd+K` / `Ctrl+K` or quick search button, with keyboard navigation (`↑`/`↓`/`Enter`/`Esc`), categorized actions (Navigation, Actions, Preferences), and search filtering.
+    - Responsive layout shell (`AppShell`) previewing system health hero, overview KPI cards, active incidents list, and 5-service topology nodes.
+  - **Build & Visual Verification**:
+    - Built cleanly in Next.js 16 (`pnpm run build` in 1.08s with 0 errors).
+    - Verified live in browser and captured Playwright screenshots into `docs/screenshots/`:
+      - `docs/screenshots/app-shell-dark.png` (Dark theme app shell)
+      - `docs/screenshots/app-shell-light.png` (Light theme app shell)
+      - `docs/screenshots/command-palette.png` (Active Cmd+K search modal)
 - **Architecture Specification (`docs/ARCHITECTURE.md` & `docs/BRIEF.md`)**:
   - Outlined target baseline stack (Python 3.12.16, Node.js 26.13.1 Active LTS, Next.js 16.4.6, React 19.3.1, Tailwind v4.3.5, FastAPI 0.163.2, SQLAlchemy 2.0.58, ClickHouse 26.8 LTS, Redis 7.4.12, pnpm 12.21.0).
   - Documented schema evolution policy: PostgreSQL migrations executed by one-shot `migrate` service connecting as `microinsight_migrator`; ClickHouse DDLs executed as `microinsight_admin`.
@@ -56,8 +82,7 @@
 5. Anomaly detection (rolling baseline + z-score) with fault-injection evaluation
 6. RCA v1 with documented confidence formula (docs/RCA.md)
 7. Incidents + email/Slack alerts
-8. UI foundation (tokens, app shell, Cmd+K)
-9. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
+8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
 
 ## Deferred (post-MVP)
 Billing, Terraform/AWS, Kubernetes, admin dashboard, OAuth, audit logs UI, Isolation Forest, landing and pricing pages, advanced RBAC
