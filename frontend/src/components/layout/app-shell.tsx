@@ -5,6 +5,7 @@ import { Sidebar, NavTab } from "./sidebar";
 import { TopBar } from "./top-bar";
 import { CommandPalette } from "./command-palette";
 import { SampleDataBadge } from "@/components/sample-data-badge";
+import { IncidentView } from "@/components/incident/incident-view";
 import {
   Activity,
   Server,
@@ -91,6 +92,9 @@ export function AppShell({ children }: AppShellProps) {
           <SampleDataBadge variant="banner" />
 
           {children || (
+            activeTab === "incidents" || activeTab === "rca" ? (
+              <IncidentView onBackToOverview={() => setActiveTab("overview")} />
+            ) : (
             <div className="space-y-6">
               {/* Shell Welcome Hero & Live Metrics Bar */}
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-5 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
@@ -285,6 +289,7 @@ export function AppShell({ children }: AppShellProps) {
                 </div>
               </div>
             </div>
+            )
           )}
         </main>
       </div>

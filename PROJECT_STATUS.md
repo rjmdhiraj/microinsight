@@ -4,6 +4,40 @@
 **Last updated:** 2026-11-18 (Docker Compose Hardening & Multi-Tenant Role Isolation)
 
 ## Completed (implemented AND tested)
+- **Incident / RCA View (`docs/DESIGN.md` Step 2)**:
+  - **5-Service Dependency Topology with Inferred Nodes & Propagation**:
+    - Built responsive SVG dependency topology component with nodes for `api-gateway`, `order-service`, `payment-service`, `auth-service`, and `notification-service`, plus inferred dependencies `checkout-db` (PostgreSQL) and `redis-session` (Redis).
+    - Rendered directed edges with call volumes, throughput (RPS), p95 latency, and error rate percentages.
+    - Highlighted cascading failure propagation path (`checkout-db` $\to$ `payment-service` $\to$ `order-service` $\to$ `api-gateway`) with red animated pulse markers and root cause candidate halo on `payment-service` (deepest anomalous callee).
+    - Interactive node inspector card revealing live health status and throughput.
+  - **Multi-Tiered Evidence Hierarchy**:
+    - Implemented segregated visual treatments per `docs/DESIGN.md`:
+      - **Observed fact**: Solid neutral marker (#1 Earliest Latency Onset Spike at 12:21:00Z, #2 Graph Sink Traversal).
+      - **Correlated evidence**: Accent outline marker (#3 asyncpg Connection Pool Timeout Errors).
+      - **Rule-based inference**: Dashed outline marker + "Rule-Based Inference" tag (#4 Connection Pool Starvation Inference).
+      - **Suggested remediation**: Subtle green-tinted marker (#5 Increase `max_connections` or restart idle pool instances).
+    - Added structured telemetry payload reference boxes for raw trace/metric/log attributes.
+  - **Explainable Confidence Score & Calculation Popover**:
+    - Rendered interactive confidence score badge ($94\%$ High Confidence) with click-to-inspect popover modal.
+    - Detailed the deterministic ranking formula: $\text{Confidence} = 0.35 C_{\text{topo}} + 0.25 C_{\text{temp}} + 0.25 C_{\text{logs}} + 0.15 C_{\text{dev}}$.
+    - Displayed weighted progress bars and rule justifications for Topological Isolation ($95\%$), Temporal Precedence ($98\%$), Error Log Correlation ($92\%$), and Severity Magnitude ($91\%$).
+    - Displayed decision threshold legend ($\ge 0.65$ High, $0.40 - 0.65$ Moderate, $< 0.40$ Further Investigation Required).
+  - **Cascading Progression Timeline & Supporting Telemetry**:
+    - Vertical chronological timeline mapping the failure minute by minute from 12:21:00 UTC through database connection exhaustion to gateway circuit degradation.
+    - Structured telemetry log viewer with severity badges (`ERROR`), timestamps, service tags, copyable trace IDs, and exception highlighting.
+    - Correlated trace spans bar with 1-click clipboard copy buttons.
+  - **Fixture Switcher & Routing**:
+    - Added switcher supporting High ($94\%$), Moderate ($68\%$), and Further Investigation Required ($<40\%$) fixtures.
+    - Integrated with AppShell navigation and dedicated route at `/incidents/[id]`.
+  - **Visual Verification & Screenshots**:
+    - Captured 1440x900 screenshots in `docs/screenshots/`:
+      - `incident-rca-dark.png` (Dark theme top view with topology)
+      - `incident-rca-dark-evidence.png` (Dark theme evidence tiers)
+      - `incident-rca-dark-timeline-logs.png` (Dark theme progression timeline & logs)
+      - `incident-confidence-popover.png` (Open confidence formula modal)
+      - `incident-rca-light.png` (Light theme top view with topology)
+      - `incident-rca-light-evidence.png` (Light theme evidence tiers)
+      - `incident-rca-light-timeline-logs.png` (Light theme timeline & logs)
 - **UI Foundation: Tokens, App Shell, Cmd+K & Mock API Layer (`docs/DESIGN.md` Steps 1-2)**:
   - **OpenAPI & TypeScript Contracts**:
     - Exported OpenAPI 3.1.0 specification (`backend/openapi.json` & `docs/openapi.json`) from FastAPI Pydantic models covering `services`, `topology`, `anomalies`, `incidents` (with evidence tiers and confidence scores), and `overview` time-series metrics.
