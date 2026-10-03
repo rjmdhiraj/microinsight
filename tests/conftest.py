@@ -1,13 +1,55 @@
+import os
 import sys
+import socket
 from pathlib import Path
+from dotenv import load_dotenv
+import docker
+import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 
-backend_path = Path(__file__).resolve().parent.parent / "backend"
-if str(backend_path) not in sys.path:
-    sys.path.insert(0, str(backend_path))
+# Load .env first so all tests inherit configured credentials
+env_path = Path(__file__).resolve().parent.parent / ".env"
+load_dotenv(dotenv_path=env_path)
 
+root_dir = Path(__file__).resolve().parent.parent
+for candidate in [root_dir / "backend", root_dir]:
+    if (candidate / "app").exists() and str(candidate) not in sys.path:
+        sys.path.insert(0, str(candidate))
+
+from app.config import settings
 from app.main import app
+
+
+def resolve_host(host: str) -> str:
+    """If host cannot be resolved (e.g.
+
+    'postgres' running outside Docker container), fallback to '127.0.0.1'.
+    """
+    try:
+        socket.gethostbyname(host)
+        return host
+    except socket.gaierror:
+        return "127.0.0.1"
+
+
+# Normalize hosts for local test runs
+settings.POSTGRES_HOST = resolve_host(settings.POSTGRES_HOST)
+settings.CLICKHOUSE_HOST = resolve_host(settings.CLICKHOUSE_HOST)
+settings.REDIS_HOST = resolve_host(settings.REDIS_HOST)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def require_docker():
+    """Enforce that Docker is present and running; fail immediately if Docker is absent."""
+    if os.path.exists("/.dockerenv"):
+        return
+    try:
+        from testcontainers.core.docker_client import DockerClient
+        client = DockerClient()
+        assert client.client.ping() is True
+    except Exception as e:
+        pytest.fail(f"Docker is absent or daemon is not running: {e}")
 
 
 @pytest_asyncio.fixture

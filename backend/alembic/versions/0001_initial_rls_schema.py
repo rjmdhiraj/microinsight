@@ -1,49 +1,47 @@
-"""Initial schema with multi-tenant RLS, policies, security definer functions, and grants
+"""Initial RLS schema, tables, functions, and tenant isolation policies.
 
-Revision ID: 0001_initial_rls_schema
-Revises: 
-Create Date: 2026-11-18 17:15:00.000000
+Revision ID: 0001
+Revises:
+Create Date: 2026-11-18 17:00:00.000000
 
 """
 from typing import Sequence, Union
+
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = '0001_initial_rls_schema'
+
+# revision identifiers, used by Alembic.
+revision: str = '0001'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-def split_sql(sql: str) -> list[str]:
+def split_sql(sql_text: str):
+    """Splits raw SQL into statements while respecting DO $$ ...
+
+    $$ blocks.
+    """
     statements = []
-    i = 0
-    n = len(sql)
-    start = 0
-    while i < n:
-        if sql[i:i+2] == '--':
-            nl = sql.find('\n', i)
-            i = nl + 1 if nl != -1 else n
-            continue
-        if sql[i] == '$':
-            next_dollar = sql.find('$', i + 1)
-            if next_dollar != -1 and (next_dollar - i) < 30:
-                tag = sql[i:next_dollar + 1]
-                inner = tag[1:-1]
-                if all(c.isalnum() or c == '_' for c in inner):
-                    closing_tag = sql.find(tag, next_dollar + 1)
-                    if closing_tag != -1:
-                        i = closing_tag + len(tag)
-                        continue
-        if sql[i] == ';':
-            stmt = sql[start:i].strip()
-            if stmt:
-                statements.append(stmt)
-            start = i + 1
-        i += 1
-    rem = sql[start:].strip()
-    if rem:
-        statements.append(rem)
+    current_stmt = []
+    in_dollar_block = False
+
+    for line in sql_text.splitlines():
+        trimmed = line.strip()
+        if "$$" in trimmed:
+            in_dollar_block = not in_dollar_block
+
+        current_stmt.append(line)
+
+        if not in_dollar_block and trimmed.endswith(";"):
+            statements.append("\n".join(current_stmt))
+            current_stmt = []
+
+    remainder = "\n".join(current_stmt).strip()
+    if remainder:
+        statements.append(remainder)
+
     return statements
 
 
@@ -85,16 +83,19 @@ def upgrade() -> None:
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         last_activity_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_org_id ON sessions(org_id);
 
     CREATE TABLE IF NOT EXISTS tokens (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        token_type VARCHAR(50) NOT NULL,
+        token_type VARCHAR(50) NOT NULL CHECK (token_type IN ('email_verify', 'password_reset')),
         token_hash VARCHAR(255) NOT NULL UNIQUE,
         expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
         used_at TIMESTAMP WITH TIME ZONE,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_tokens_user_id ON tokens(user_id);
     """)
 
     # 2. Tenant-Scoped Tables
@@ -103,22 +104,25 @@ def upgrade() -> None:
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        role VARCHAR(50) NOT NULL DEFAULT 'Member',
+        role VARCHAR(50) NOT NULL DEFAULT 'Member' CHECK (role IN ('Owner', 'Member')),
         joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         CONSTRAINT uq_org_member UNIQUE (org_id, user_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_org_members_org_id ON organization_members(org_id);
+    CREATE INDEX IF NOT EXISTS idx_org_members_user_id ON organization_members(user_id);
 
     CREATE TABLE IF NOT EXISTS invitations (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         email VARCHAR(255) NOT NULL,
-        role VARCHAR(50) NOT NULL DEFAULT 'Member',
+        role VARCHAR(50) NOT NULL DEFAULT 'Member' CHECK (role IN ('Owner', 'Member')),
         token_hash VARCHAR(255) NOT NULL UNIQUE,
         invited_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
         expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
         accepted_at TIMESTAMP WITH TIME ZONE,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_invitations_org_id ON invitations(org_id);
 
     CREATE TABLE IF NOT EXISTS anomaly_settings (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -132,6 +136,7 @@ def upgrade() -> None:
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_anomaly_settings_org_id ON anomaly_settings(org_id);
 
     CREATE TABLE IF NOT EXISTS api_keys (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -144,74 +149,113 @@ def upgrade() -> None:
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         last_used_at TIMESTAMP WITH TIME ZONE
     );
+    CREATE INDEX IF NOT EXISTS idx_api_keys_org_id ON api_keys(org_id);
 
     CREATE TABLE IF NOT EXISTS services (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         name VARCHAR(255) NOT NULL,
-        tier VARCHAR(50) NOT NULL DEFAULT 'standard',
-        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+        environment VARCHAR(50) NOT NULL DEFAULT 'production',
+        status VARCHAR(50) NOT NULL DEFAULT 'unknown' CHECK (status IN ('healthy', 'degraded', 'critical', 'unknown', 'maintenance')),
+        first_seen_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+        last_seen_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         CONSTRAINT uq_org_service_name UNIQUE (org_id, name)
     );
+    CREATE INDEX IF NOT EXISTS idx_services_org_id ON services(org_id);
+
+    CREATE TABLE IF NOT EXISTS anomalies (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        service_id UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+        metric_name VARCHAR(100) NOT NULL,
+        baseline_median FLOAT NOT NULL,
+        baseline_mad FLOAT NOT NULL,
+        observed_value FLOAT NOT NULL,
+        modified_z_score FLOAT NOT NULL,
+        detected_at TIMESTAMP WITH TIME ZONE NOT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resolved')),
+        created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_anomalies_org_id ON anomalies(org_id);
+    CREATE INDEX IF NOT EXISTS idx_anomalies_query ON anomalies(org_id, service_id, detected_at);
+    CREATE INDEX IF NOT EXISTS idx_anomalies_status ON anomalies(org_id, status, detected_at);
 
     CREATE TABLE IF NOT EXISTS alert_destinations (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        destination_type VARCHAR(50) NOT NULL CHECK (destination_type IN ('slack', 'email')),
         name VARCHAR(255) NOT NULL,
-        destination_type VARCHAR(50) NOT NULL,
         config_encrypted TEXT NOT NULL,
         is_active BOOLEAN NOT NULL DEFAULT true,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_alert_destinations_org_id ON alert_destinations(org_id);
 
     CREATE TABLE IF NOT EXISTS alert_policies (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         destination_id UUID NOT NULL REFERENCES alert_destinations(id) ON DELETE CASCADE,
         name VARCHAR(255) NOT NULL,
-        severity_threshold VARCHAR(50) NOT NULL DEFAULT 'P3',
+        severity_threshold VARCHAR(50) NOT NULL DEFAULT 'medium' CHECK (severity_threshold IN ('critical', 'high', 'medium', 'low', 'P1', 'P2', 'P3', 'P4')),
         cooldown_minutes INT NOT NULL DEFAULT 60,
         is_enabled BOOLEAN NOT NULL DEFAULT true,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_alert_policies_org_id ON alert_policies(org_id);
 
     CREATE TABLE IF NOT EXISTS incidents (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         service_id UUID REFERENCES services(id) ON DELETE SET NULL,
+        root_service_id UUID REFERENCES services(id) ON DELETE SET NULL,
+        assigned_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
         title VARCHAR(255) NOT NULL,
-        status VARCHAR(50) NOT NULL DEFAULT 'OPEN',
-        severity VARCHAR(50) NOT NULL DEFAULT 'P3',
+        status VARCHAR(50) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acknowledged', 'resolved', 'active', 'reopened')),
+        severity VARCHAR(50) NOT NULL DEFAULT 'medium' CHECK (severity IN ('critical', 'high', 'medium', 'low', 'major', 'minor', 'P1', 'P2', 'P3', 'P4')),
+        confidence_score FLOAT,
+        summary TEXT,
+        hypothesis TEXT,
+        inferred_hypothesis TEXT,
+        recommendations JSONB,
         started_at TIMESTAMP WITH TIME ZONE NOT NULL,
         resolved_at TIMESTAMP WITH TIME ZONE,
-        summary TEXT,
-        inferred_hypothesis TEXT,
-        confidence_score FLOAT,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_incidents_org_id ON incidents(org_id);
+    CREATE INDEX IF NOT EXISTS idx_incidents_query ON incidents(org_id, status, started_at);
 
     CREATE TABLE IF NOT EXISTS incident_events (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         incident_id UUID NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-        event_type VARCHAR(50) NOT NULL,
+        event_type VARCHAR(50) NOT NULL CHECK (event_type IN ('created', 'acknowledged', 'resolved', 'assigned', 'comment')),
+        description TEXT,
+        actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
         payload JSONB,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_incident_events_org_id ON incident_events(org_id);
+    CREATE INDEX IF NOT EXISTS idx_incident_events_incident_id ON incident_events(incident_id);
 
     CREATE TABLE IF NOT EXISTS incident_evidence (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         incident_id UUID NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-        evidence_type VARCHAR(50) NOT NULL,
-        reference_id VARCHAR(255) NOT NULL,
+        evidence_type VARCHAR(50) NOT NULL CHECK (evidence_type IN ('observed_fact', 'correlated_evidence', 'inferred_hypothesis', 'suggested_remediation')),
+        source VARCHAR(50) NOT NULL DEFAULT 'graph' CHECK (source IN ('metric', 'log', 'trace', 'graph')),
+        title VARCHAR(255),
+        description TEXT,
         snippet TEXT,
+        reference_id VARCHAR(255),
+        payload_reference JSONB,
+        observed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         captured_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_incident_evidence_org_id ON incident_evidence(org_id);
+    CREATE INDEX IF NOT EXISTS idx_incident_evidence_incident_id ON incident_evidence(incident_id);
 
     CREATE TABLE IF NOT EXISTS incident_assignments (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -221,30 +265,33 @@ def upgrade() -> None:
         assigned_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
         assigned_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS idx_incident_assignments_org_id ON incident_assignments(org_id);
 
     CREATE TABLE IF NOT EXISTS incident_anomalies (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
         incident_id UUID NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-        anomaly_id VARCHAR(255) NOT NULL,
+        anomaly_id UUID NOT NULL REFERENCES anomalies(id) ON DELETE CASCADE,
         service_id UUID REFERENCES services(id) ON DELETE SET NULL,
-        metric_name VARCHAR(100) NOT NULL,
-        detected_at TIMESTAMP WITH TIME ZONE NOT NULL,
-        z_score FLOAT NOT NULL,
+        metric_name VARCHAR(100),
+        detected_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+        z_score FLOAT,
         is_root_cause BOOLEAN NOT NULL DEFAULT false,
         created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         CONSTRAINT uq_incident_anomaly UNIQUE (incident_id, anomaly_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_incident_anomalies_org_id ON incident_anomalies(org_id);
+    CREATE INDEX IF NOT EXISTS idx_incident_anomalies_incident_id ON incident_anomalies(incident_id);
     """)
 
-    # 3. Enable and Force RLS with Tenant Isolation Policies
+    # 3. Enable and Force RLS with Tenant Isolation Policies (USING and WITH CHECK)
     execute_sql("""
     DO $$
     DECLARE
         tbl TEXT;
         tables TEXT[] := ARRAY[
             'organization_members', 'invitations', 'anomaly_settings',
-            'api_keys', 'services', 'alert_destinations', 'alert_policies',
+            'api_keys', 'services', 'anomalies', 'alert_destinations', 'alert_policies',
             'incidents', 'incident_events', 'incident_evidence',
             'incident_assignments', 'incident_anomalies'
         ];
@@ -253,7 +300,7 @@ def upgrade() -> None:
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', tbl);
             EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY;', tbl);
             EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_policy ON %I;', tbl);
-            EXECUTE format('CREATE POLICY tenant_isolation_policy ON %I FOR ALL USING (org_id = NULLIF(current_setting(''app.current_org_id'', true), '''')::uuid);', tbl);
+            EXECUTE format('CREATE POLICY tenant_isolation_policy ON %I FOR ALL USING (org_id = NULLIF(current_setting(''app.current_org_id'', true), '''')::uuid) WITH CHECK (org_id = NULLIF(current_setting(''app.current_org_id'', true), '''')::uuid);', tbl);
         END LOOP;
     END
     $$;
@@ -262,6 +309,8 @@ def upgrade() -> None:
     # 4. Security Definer Functions (owned by microinsight_secdef_owner)
     execute_sql("""
     GRANT ALL ON SCHEMA public TO microinsight_secdef_owner;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO microinsight_secdef_owner;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO microinsight_secdef_owner;
 
     CREATE OR REPLACE FUNCTION lookup_api_key(p_key_hash TEXT)
     RETURNS TABLE(org_id UUID, key_id UUID, is_active BOOLEAN)
@@ -292,7 +341,22 @@ def upgrade() -> None:
         v_org_id UUID;
         v_role VARCHAR(50);
         v_invitation_id UUID;
+        v_is_verified BOOLEAN;
     BEGIN
+        -- 1. Check user exists and is verified
+        SELECT is_verified INTO v_is_verified
+        FROM users
+        WHERE id = p_user_id;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'User not found';
+        END IF;
+
+        IF NOT v_is_verified THEN
+            RAISE EXCEPTION 'User must be verified to accept invitation';
+        END IF;
+
+        -- 2. Lock invitation row and verify email and expiry
         SELECT id, org_id, role
         INTO v_invitation_id, v_org_id, v_role
         FROM invitations
@@ -306,10 +370,12 @@ def upgrade() -> None:
             RAISE EXCEPTION 'Invalid, expired, or email mismatch for invitation token';
         END IF;
 
+        -- 3. Link organization member
         INSERT INTO organization_members (org_id, user_id, role)
         VALUES (v_org_id, p_user_id, v_role)
         ON CONFLICT (org_id, user_id) DO NOTHING;
 
+        -- 4. Mark accepted
         UPDATE invitations
         SET accepted_at = now()
         WHERE id = v_invitation_id;
@@ -353,7 +419,7 @@ def upgrade() -> None:
     ALTER FUNCTION list_active_org_ids() OWNER TO microinsight_secdef_owner;
     """)
 
-    # 5. Grants to microinsight_app
+    # 5. Grants to microinsight_app and Lock alembic_version
     execute_sql("""
     GRANT USAGE ON SCHEMA public TO microinsight_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO microinsight_app;
@@ -361,6 +427,14 @@ def upgrade() -> None:
 
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO microinsight_app;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO microinsight_app;
+
+    -- Explicitly protect alembic_version: microinsight_app CANNOT modify alembic_version
+    CREATE TABLE IF NOT EXISTS alembic_version (
+        version_num VARCHAR(32) NOT NULL,
+        CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
+    );
+    REVOKE ALL ON TABLE alembic_version FROM microinsight_app;
+    GRANT SELECT ON TABLE alembic_version TO microinsight_app;
 
     REVOKE EXECUTE ON FUNCTION lookup_api_key(TEXT) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION accept_invitation(TEXT, UUID, TEXT) FROM PUBLIC;
@@ -388,6 +462,7 @@ def downgrade() -> None:
     DROP TABLE IF EXISTS incidents CASCADE;
     DROP TABLE IF EXISTS alert_policies CASCADE;
     DROP TABLE IF EXISTS alert_destinations CASCADE;
+    DROP TABLE IF EXISTS anomalies CASCADE;
     DROP TABLE IF EXISTS services CASCADE;
     DROP TABLE IF EXISTS api_keys CASCADE;
     DROP TABLE IF EXISTS anomaly_settings CASCADE;

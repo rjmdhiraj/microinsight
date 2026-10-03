@@ -24,7 +24,11 @@ down:
 
 test:
 	@echo "Running MicroInsight Test Suite..."
-	@$(PYTEST) tests/ -v
+	@if command -v docker >/dev/null 2>&1 && docker compose ps --status running 2>/dev/null | grep -q backend; then \
+		docker compose exec backend pytest tests/ -v; \
+	else \
+		$(PYTEST) tests/ -v; \
+	fi
 	@echo "All tests passed successfully."
 
 scan-images:

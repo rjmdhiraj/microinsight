@@ -10,22 +10,23 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "default-insecure-secret-key-change-in-production"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
-    POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "postgres"
+    POSTGRES_USER: str = "microinsight_app"
+    POSTGRES_PASSWORD: str = "app_secure_pass_dev_456"
     POSTGRES_DB: str = "microinsight"
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/microinsight"
+    DATABASE_URL: str = "postgresql+asyncpg://microinsight_app:app_secure_pass_dev_456@localhost:5432/microinsight"
 
     CLICKHOUSE_HOST: str = "localhost"
     CLICKHOUSE_PORT: int = 8123
-    CLICKHOUSE_USER: str = "default"
-    CLICKHOUSE_PASSWORD: str = ""
+    CLICKHOUSE_USER: str = "microinsight_app"
+    CLICKHOUSE_PASSWORD: str = "ch_app_secret_dev_def"
     CLICKHOUSE_DB: str = "microinsight_telemetry"
 
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
-    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_PASSWORD: str = "redis_auth_secret_dev_xyz"
+    REDIS_URL: str = "redis://:redis_auth_secret_dev_xyz@localhost:6379/0"
 
     MOCK_INFRA_IN_TEST: bool = False
 

@@ -125,8 +125,9 @@ The shadcn CLI natively supports Tailwind CSS v4:
 To strictly isolate analytical workloads and prevent accidental data tampering, ClickHouse users are separated by function:
 1. `microinsight_ingest`: `INSERT`-only privileges on `otel_logs`, `otel_spans`, and `otel_metrics`. Cannot perform `SELECT`, `ALTER`, or `DROP`.
 2. `microinsight_app`: `SELECT`-only privileges on all tables and rollup views. Route handlers and business logic never issue raw SQL; all queries are executed through `TelemetryQueryService`.
-3. `microinsight_worker`: `SELECT` privileges on `otel_spans` and `otel_metrics`; `INSERT` and `SELECT` privileges on rollup tables (`service_dependencies_windowed`, `service_metrics_1m`).
-4. `microinsight_admin`: Full DDL privileges, utilized solely during schema initialization and migrations.
+3. `microinsight_worker`: `SELECT` privileges on `otel_spans`, `otel_logs`, and `otel_metrics`; `INSERT` and `SELECT` privileges on rollup tables (`service_dependencies_windowed`, `service_metrics_1m`). Unneeded `ALTER` privileges are removed.
+4. `default`: Restricted user with zero privileges on `microinsight_telemetry.*`.
+5. `microinsight_admin`: Full DDL privileges, utilized solely during schema initialization and migrations.
 
 ### Schema Management & Evolution Policy
 To maintain deterministic database states across production, staging, and local environments:

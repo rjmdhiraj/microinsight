@@ -14,9 +14,9 @@ async def test_healthz_liveness(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_readyz_readiness_mocked(async_client: AsyncClient, monkeypatch):
-    """Test that /readyz returns 200 when infra checks are mocked as healthy."""
-    monkeypatch.setattr(settings, "MOCK_INFRA_IN_TEST", True)
+async def test_readyz_readiness_live(async_client: AsyncClient, monkeypatch):
+    """Test that /readyz returns 200 when live external infrastructure is healthy."""
+    monkeypatch.setattr(settings, "MOCK_INFRA_IN_TEST", False)
     response = await async_client.get("/readyz")
     assert response.status_code == 200
     data = response.json()
@@ -24,6 +24,9 @@ async def test_readyz_readiness_mocked(async_client: AsyncClient, monkeypatch):
     assert "postgres" in data["checks"]
     assert "clickhouse" in data["checks"]
     assert "redis" in data["checks"]
+    assert data["checks"]["postgres"] == "ok"
+    assert data["checks"]["clickhouse"] == "ok"
+    assert data["checks"]["redis"] == "ok"
 
 
 @pytest.mark.asyncio
