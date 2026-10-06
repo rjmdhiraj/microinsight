@@ -103,6 +103,9 @@ services:
       CLICKHOUSE_PORT: 8123
       CLICKHOUSE_USER: microinsight_app
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_APP_PASSWORD:?}
+      CLICKHOUSE_INGEST_USER: microinsight_ingest
+      CLICKHOUSE_INGEST_PASSWORD: ${CLICKHOUSE_INGEST_PASSWORD:?}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-microinsight_telemetry}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
@@ -110,6 +113,8 @@ services:
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
+      - ./backend/app:/app/app:ro
+      - ./backend/pyproject.toml:/app/pyproject.toml:ro
       - ./tests:/app/tests:ro
       - ./.env:/app/.env:ro
     healthcheck:
@@ -144,7 +149,7 @@ services:
       CLICKHOUSE_PORT: 8123
       CLICKHOUSE_USER: microinsight_worker
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_WORKER_PASSWORD:?}
-      CLICKHOUSE_DB: default
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-microinsight_telemetry}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
@@ -168,6 +173,37 @@ services:
       API_INTERNAL_URL: http://backend:8000
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    container_name: microinsight-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./infra/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    environment:
+      TEST_INGEST_API_KEY: ${TEST_INGEST_API_KEY:?}
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  demo-app:
+    image: ghcr.io/open-telemetry/demo:latest-productcatalogservice
+    container_name: microinsight-demo-app
+    restart: unless-stopped
+    environment:
+      PRODUCT_CATALOG_SERVICE_PORT: "3550"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_SERVICE_NAME: productcatalogservice
+    ports:
+      - "127.0.0.1:3550:3550"
+    depends_on:
+      otel-collector:
+        condition: service_started
 
 volumes:
   postgres-data:

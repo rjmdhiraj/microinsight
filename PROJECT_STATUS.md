@@ -1,7 +1,7 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-20 (Task 2 Tenant Isolation & ClickHouse Role Hardening)
+**Last updated:** 2026-11-20 (Task 3 Telemetry Ingest Gateway)
 
 ## Completed (implemented AND tested)
 - **UI Prototype Track [prototype, mock data] (`docs/DESIGN.md` Steps 1-2)**:
@@ -19,36 +19,41 @@
   - Hardened ingestion redaction: restricted Luhn checking to MII issuer-prefixed PANs, added sensitive key-name scrubbing and URL query parameter scrubbing, marked `db.statement` scrubbing best-effort, and specified buffer-full rejection with HTTP 429 and `Retry-After: 5`.
   - Fixed API route declaration order (static routes precede parameterized path matches) and updated ER diagram relationships for `ALERT_POLICIES` and `ALERT_DESTINATIONS`.
 - **Scaffold, Multi-Tenant Database, Container Stack & Tenant Isolation Tests (`Task 2`) [done]**:
-  - **Live Stack Execution & DDL Verification from Clean Volume**:
-    - Ran `docker compose down -v && make up` with clean volumes: `microinsight-migrate` ran Alembic head migration to completion with exit code `Exited (0)`.
-    - All 6 containers (`microinsight-postgres`, `microinsight-clickhouse`, `microinsight-redis`, `microinsight-backend`, `microinsight-worker`, `microinsight-frontend`) running and healthy on `127.0.0.1`.
-  - **PostgreSQL Role & RLS Multi-Tenant Isolation**:
-    - Runtime user `microinsight_app` connects directly with strictly `rolsuper=False` and `rolbypassrls=False`.
-    - Tenant isolation verified across all 13 tenant tables: Org A cannot read Org B rows, Org A cannot update Org B rows, cross-org inserts are rejected by `WITH CHECK`, and queries with no org context return zero rows.
-    - Security definer pre-auth lookup functions (`lookup_api_key`, `list_active_org_ids`, `list_user_memberships`, `accept_invitation`) verified callable by `microinsight_app`.
-    - `accept_invitation` strictly rejects email mismatches and unverified users (`is_verified = false`).
-    - Explicit protection on `alembic_version`: `microinsight_app` cannot insert, update, delete, or truncate `alembic_version`.
-  - **ClickHouse Role & Credential Hardening**:
-    - `microinsight_ingest` cannot SELECT from telemetry tables.
-    - `microinsight_app` cannot INSERT into telemetry tables.
-    - `microinsight_worker` has SELECT on `otel_logs`, `otel_spans`, and `otel_metrics`; can INSERT only to rollup tables; cannot write `otel_spans`. All unneeded ALTER grants removed.
-    - `default` user is restricted from telemetry tables.
-    - Multi-tenant query isolation verified: queries for Org A never leak Org B rows.
-  - **Schema Reconciliation**:
-    - Added `anomalies` table with CHECK constraint `status IN ('active', 'resolved')`, `org_id` indexes, query indexes, and foreign keys.
-    - Reconciled with `docs/ARCHITECTURE.md` and added CHECK constraints for status, severity, role, evidence_type, and destination_type.
-  - **Test Suite**:
-    - 10/10 tests passing inside pinned Python 3.12.16 via `make test` (and against host test runner with testcontainers enforcement).
-  - **Security Audits**:
-    - `make audit` passing: pip-audit on backend (0 vulnerabilities), pip-audit on ai-engine (0 vulnerabilities), pnpm audit on frontend (0 vulnerabilities).
+  - Live Stack Execution & DDL Verification from clean volume with one-shot `migrate` service.
+  - Runtime user `microinsight_app` connects directly with strictly `rolsuper=False` and `rolbypassrls=False`.
+  - Tenant isolation verified across all 13 tenant tables with RLS and pre-auth SECURITY DEFINER lookup functions.
+  - ClickHouse role and credential hardening: `microinsight_ingest` cannot SELECT, `microinsight_app` cannot INSERT, `microinsight_worker` cannot write `otel_spans`.
+- **Telemetry Ingest Gateway (`Task 3`) [done]**:
+  - **OTLP Endpoints**: Implemented `POST /v1/traces`, `POST /v1/logs`, and `POST /v1/metrics` handling OTLP/HTTP Protobuf payloads with gzip / identity content encodings.
+  - **Authentication & Server-Side Org Stamping**:
+    - Authenticates requests via `x-microinsight-api-key` header with SHA-256 hash lookup through PostgreSQL `SECURITY DEFINER` function `lookup_api_key`.
+    - 300s Redis cache (`apikey:{key_hash}`) with immediate purge helper upon key revocation.
+    - Strict server-side `org_id` stamping: any client-supplied `org_id` in resource/span attributes is completely ignored and overwritten.
+  - **Payload Protection & Redaction Engine**:
+    - Enforced 5 MB compressed payload cap and 20 MB streaming decompressed cap (HTTP 413 against zip-bombs).
+    - Sliding window per-key rate limiting (HTTP 429 with `Retry-After: 5`).
+    - Sensitive data redaction executed strictly *before* truncation:
+      - Issuer-prefixed Luhn PAN validation (Visa `^4`, Mastercard `^5[1-5]|^2[2-7]`, Amex `^3[47]`, Discover `^6(?:011|5)`) redacting only real credit cards.
+      - Preserves 13-digit ms and 19-digit ns Unix timestamps without false-positive redaction.
+      - Sensitive key-name scrubbing (tokens, auth, secrets, passwords).
+      - URL query parameter scrubbing (preserving path, masking query values).
+      - `db.statement` scrubbing (replacing string and number literals with `?`).
+      - Attribute cap: maximum 32 entries, truncated to max 512 bytes per value.
+  - **Bounded Ring Buffer & Ingestion Backpressure**:
+    - Dual-limit in-memory buffer (5,000 items, 64 MB cap, 2s periodic background flush).
+    - Bulk HTTP write to ClickHouse `microinsight_telemetry` tables authenticated as `microinsight_ingest`.
+    - Explicit backpressure: rejects with HTTP 429 and `Retry-After: 5` when capacity is exhausted; never drops data silently.
+  - **End-to-End Collector & Demo App Integration**:
+    - Integrated `otel-collector` (`otel/opentelemetry-collector-contrib:0.165.0`) and OpenTelemetry Demo app (`ghcr.io/open-telemetry/demo:latest-productcatalogservice`).
+    - Demo app streams live runtime telemetry through the collector to the gateway with `TEST_INGEST_API_KEY`, stamped and written to ClickHouse.
+  - **Automated Test Suite**:
+    - 18/18 tests passing in pinned Python 3.12.16 container (`make test`), covering: 401 unauthorized (missing/invalid key), cross-tenant stamping isolation, oversized payload rejection (413), zip-bomb rejection (413), per-key rate limit (429), buffer exhaustion backpressure (429), redaction & timestamp preservation, and end-to-end ClickHouse row arrival.
 
 ## In progress
 - (none yet)
 
 ## Pending (MVP order)
 1. Auth, organizations, invites, Owner/Member roles
-2. Tenant isolation (org scoping + Postgres RLS) with cross-tenant tests
-3. OTel ingestion with per-org API keys, validation, rate limits, bounded buffers
 4. Service dependency graph from traces
 5. Anomaly detection (rolling baseline + z-score) with fault-injection evaluation
 6. RCA v1 with documented confidence formula (docs/RCA.md)

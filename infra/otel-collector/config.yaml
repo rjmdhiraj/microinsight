@@ -3,6 +3,8 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
 
 processors:
   memory_limiter:
@@ -10,14 +12,14 @@ processors:
     limit_mib: 400
     spike_limit_mib: 100
   batch:
-    send_batch_size: 5000
-    timeout: 2s
+    send_batch_size: 1000
+    timeout: 1s
 
 exporters:
   otlphttp:
     endpoint: http://backend:8000
     headers:
-      x-internal-forward: "true"
+      x-microinsight-api-key: "${TEST_INGEST_API_KEY}"
 
 service:
   pipelines:

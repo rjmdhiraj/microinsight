@@ -21,12 +21,20 @@ class Settings(BaseSettings):
     CLICKHOUSE_PORT: int = 8123
     CLICKHOUSE_USER: str = "microinsight_app"
     CLICKHOUSE_PASSWORD: str = "ch_app_secret_dev_def"
+    CLICKHOUSE_INGEST_USER: str = "microinsight_ingest"
+    CLICKHOUSE_INGEST_PASSWORD: str = "ch_ingest_secret_dev_abc"
     CLICKHOUSE_DB: str = "microinsight_telemetry"
 
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_PASSWORD: str = "redis_auth_secret_dev_xyz"
     REDIS_URL: str = "redis://:redis_auth_secret_dev_xyz@localhost:6379/0"
+
+    # Ingest Gateway limits & thresholds
+    INGEST_RATE_LIMIT_RPS: int = 1000
+    RING_BUFFER_MAX_ITEMS: int = 5000
+    RING_BUFFER_MAX_BYTES: int = 64 * 1024 * 1024
+    RING_BUFFER_FLUSH_INTERVAL_SECONDS: float = 2.0
 
     MOCK_INFRA_IN_TEST: bool = False
 

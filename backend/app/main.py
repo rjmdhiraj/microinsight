@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Dict
 from fastapi import FastAPI, Response, status
 from pydantic import BaseModel
@@ -7,6 +8,8 @@ import clickhouse_connect
 import redis.asyncio as aioredis
 
 from app.config import settings
+from app.ingest.buffer import ingest_buffer
+from app.api.ingest import router as ingest_router
 from app.schemas import (
     ServiceItem,
     ServiceDetail,
@@ -18,11 +21,24 @@ from app.schemas import (
     OverviewSeriesResponse,
 )
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: start background flush loop for ingestion ring buffer
+    ingest_buffer.start()
+    yield
+    # Shutdown: flush remaining items
+    await ingest_buffer.stop()
+
+
 app = FastAPI(
     title="MicroInsight Core API & Ingest Gateway",
     description="Explainable observability and root-cause analysis platform",
     version="0.1.0",
+    lifespan=lifespan,
 )
+
+app.include_router(ingest_router)
 
 
 class HealthResponse(BaseModel):
