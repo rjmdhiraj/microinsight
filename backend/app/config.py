@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     CLICKHOUSE_PASSWORD: str = "ch_app_secret_dev_def"
     CLICKHOUSE_INGEST_USER: str = "microinsight_ingest"
     CLICKHOUSE_INGEST_PASSWORD: str = "ch_ingest_secret_dev_abc"
+    CLICKHOUSE_WORKER_USER: str = "microinsight_worker"
+    CLICKHOUSE_WORKER_PASSWORD: str = "ch_worker_secret_dev_ghi"
     CLICKHOUSE_DB: str = "microinsight_telemetry"
 
     REDIS_HOST: str = "localhost"

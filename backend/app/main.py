@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Dict
-from fastapi import FastAPI, Response, status
+from typing import Dict, Optional
+from fastapi import FastAPI, Response, status, Depends, HTTPException, Query
 from pydantic import BaseModel
 import asyncpg
 import clickhouse_connect
@@ -10,6 +10,8 @@ import redis.asyncio as aioredis
 from app.config import settings
 from app.ingest.buffer import ingest_buffer
 from app.api.ingest import router as ingest_router
+from app.core.auth import get_current_session, AuthenticatedSession
+from app.query.telemetry import telemetry_query_service
 from app.schemas import (
     ServiceItem,
     ServiceDetail,
@@ -156,9 +158,15 @@ async def root():
     tags=["Services & Topology"],
     summary="Get service dependency graph with runtime edge metrics"
 )
-async def get_service_topology():
+async def get_service_topology(
+    window_start: Optional[str] = Query(None, description="ISO 8601 window start"),
+    window_end: Optional[str] = Query(None, description="ISO 8601 window end"),
+    session: AuthenticatedSession = Depends(get_current_session)
+):
     """Returns directed dependency topology with inferred nodes and runtime edge rates."""
-    raise NotImplementedError("Live topology query will be wired in future task")
+    w_start = datetime.fromisoformat(window_start) if window_start else None
+    w_end = datetime.fromisoformat(window_end) if window_end else None
+    return telemetry_query_service.get_topology(org_id=session.org_id, window_start=w_start, window_end=w_end)
 
 
 @app.get(
@@ -167,9 +175,15 @@ async def get_service_topology():
     tags=["Services & Topology"],
     summary="List registered and discovered microservices"
 )
-async def list_services():
+async def list_services(
+    window_start: Optional[str] = Query(None, description="ISO 8601 window start"),
+    window_end: Optional[str] = Query(None, description="ISO 8601 window end"),
+    session: AuthenticatedSession = Depends(get_current_session)
+):
     """Lists services with current rolling error rates, p95 latencies, and status."""
-    raise NotImplementedError("Live services query will be wired in future task")
+    w_start = datetime.fromisoformat(window_start) if window_start else None
+    w_end = datetime.fromisoformat(window_end) if window_end else None
+    return telemetry_query_service.get_services(org_id=session.org_id, window_start=w_start, window_end=w_end)
 
 
 @app.get(
@@ -178,9 +192,18 @@ async def list_services():
     tags=["Services & Topology"],
     summary="Get service details and dependency connections"
 )
-async def get_service_detail(service_id: str):
+async def get_service_detail(
+    service_id: str,
+    session: AuthenticatedSession = Depends(get_current_session)
+):
     """Fetches single service details, callers, and callee dependencies."""
-    raise NotImplementedError("Live service detail query will be wired in future task")
+    detail = telemetry_query_service.get_service_detail(org_id=session.org_id, service_id_or_name=service_id)
+    if not detail:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Service '{service_id}' not found"
+        )
+    return detail
 
 
 @app.get(
@@ -222,6 +245,14 @@ async def get_incident_detail(incident_id: str):
     tags=["Overview"],
     summary="Aggregated time-series metrics for overview dashboard"
 )
-async def get_overview_series(time_range: str = "1h"):
+async def get_overview_series(
+    time_range: str = Query("1h", description="Query duration (1h, 6h, 24h, 7d)"),
+    step_seconds: int = Query(60, description="Bucket resolution in seconds"),
+    session: AuthenticatedSession = Depends(get_current_session)
+):
     """Fetches time-series data for RPS, error rate, p95 latency, availability, and active incidents."""
-    raise NotImplementedError("Live overview series will be wired in future task")
+    return telemetry_query_service.get_overview_series(
+        org_id=session.org_id,
+        time_range=time_range,
+        step_seconds=step_seconds,
+    )

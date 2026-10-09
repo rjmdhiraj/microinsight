@@ -115,6 +115,7 @@ services:
     volumes:
       - ./backend/app:/app/app:ro
       - ./backend/pyproject.toml:/app/pyproject.toml:ro
+      - ./ai-engine/engine:/app/engine:ro
       - ./tests:/app/tests:ro
       - ./.env:/app/.env:ro
     healthcheck:
@@ -154,6 +155,8 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+    volumes:
+      - ./ai-engine/engine:/app/engine:ro
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s

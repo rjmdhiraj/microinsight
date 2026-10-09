@@ -1,7 +1,7 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-20 (Task 3 Telemetry Ingest Gateway)
+**Last updated:** 2026-11-20 (Task 4 Service Rollups, Dependency Graph & Read APIs)
 
 ## Completed (implemented AND tested)
 - **UI Prototype Track [prototype, mock data] (`docs/DESIGN.md` Steps 1-2)**:
@@ -24,37 +24,25 @@
   - Tenant isolation verified across all 13 tenant tables with RLS and pre-auth SECURITY DEFINER lookup functions.
   - ClickHouse role and credential hardening: `microinsight_ingest` cannot SELECT, `microinsight_app` cannot INSERT, `microinsight_worker` cannot write `otel_spans`.
 - **Telemetry Ingest Gateway (`Task 3`) [done]**:
-  - **OTLP Endpoints**: Implemented `POST /v1/traces`, `POST /v1/logs`, and `POST /v1/metrics` handling OTLP/HTTP Protobuf payloads with gzip / identity content encodings.
-  - **Authentication & Server-Side Org Stamping**:
-    - Authenticates requests via `x-microinsight-api-key` header with SHA-256 hash lookup through PostgreSQL `SECURITY DEFINER` function `lookup_api_key`.
-    - 300s Redis cache (`apikey:{key_hash}`) with immediate purge helper upon key revocation.
-    - Strict server-side `org_id` stamping: any client-supplied `org_id` in resource/span attributes is completely ignored and overwritten.
-  - **Payload Protection & Redaction Engine**:
-    - Enforced 5 MB compressed payload cap and 20 MB streaming decompressed cap (HTTP 413 against zip-bombs).
-    - Sliding window per-key rate limiting (HTTP 429 with `Retry-After: 5`).
-    - Sensitive data redaction executed strictly *before* truncation:
-      - Issuer-prefixed Luhn PAN validation (Visa `^4`, Mastercard `^5[1-5]|^2[2-7]`, Amex `^3[47]`, Discover `^6(?:011|5)`) redacting only real credit cards.
-      - Preserves 13-digit ms and 19-digit ns Unix timestamps without false-positive redaction.
-      - Sensitive key-name scrubbing (tokens, auth, secrets, passwords).
-      - URL query parameter scrubbing (preserving path, masking query values).
-      - `db.statement` scrubbing (replacing string and number literals with `?`).
-      - Attribute cap: maximum 32 entries, truncated to max 512 bytes per value.
-  - **Bounded Ring Buffer & Ingestion Backpressure**:
-    - Dual-limit in-memory buffer (5,000 items, 64 MB cap, 2s periodic background flush).
-    - Bulk HTTP write to ClickHouse `microinsight_telemetry` tables authenticated as `microinsight_ingest`.
-    - Explicit backpressure: rejects with HTTP 429 and `Retry-After: 5` when capacity is exhausted; never drops data silently.
-  - **End-to-End Collector & Demo App Integration**:
-    - Integrated `otel-collector` (`otel/opentelemetry-collector-contrib:0.165.0`) and OpenTelemetry Demo app (`ghcr.io/open-telemetry/demo:latest-productcatalogservice`).
-    - Demo app streams live runtime telemetry through the collector to the gateway with `TEST_INGEST_API_KEY`, stamped and written to ClickHouse.
-  - **Automated Test Suite**:
-    - 18/18 tests passing in pinned Python 3.12.16 container (`make test`), covering: 401 unauthorized (missing/invalid key), cross-tenant stamping isolation, oversized payload rejection (413), zip-bomb rejection (413), per-key rate limit (429), buffer exhaustion backpressure (429), redaction & timestamp preservation, and end-to-end ClickHouse row arrival.
+  - OTLP/HTTP endpoints for traces, logs, and metrics with gzip support.
+  - API key authentication via SHA-256 hash lookup in `lookup_api_key`, Redis caching, and server-side `org_id` stamping.
+  - 5 MB compressed / 20 MB decompressed limits (413), rate limiting (429), Luhn PAN redaction before truncation, Unix timestamps preserved.
+  - Bounded ring buffer with ClickHouse bulk write as `microinsight_ingest`, HTTP 429 backpressure.
+  - OTel demo app (`productcatalogservice`) and collector streaming telemetry to ClickHouse.
+- **Service Rollups, Dependency Graph & Read APIs (`Task 4`) [done]**:
+  - **ARQ Worker Rollup**: Scheduled every minute, recomputes whole-minute discrete windows with late-span lookback into `service_metrics_1m` and `service_dependencies_windowed` `ReplacingMergeTree(updated_at)`. Verified completely idempotent (recomputing does not change counts).
+  - **Dependency Join**: Matches SERVER span `parent_span_id` to CLIENT `span_id` on matching `org_id` and `trace_id` with bounded time constraints. Proven that tenants with colliding trace and span IDs never see each other's callers.
+  - **Inferred Nodes**: Inferred uninstrumented dependencies (databases, caches, external APIs) from CLIENT spans using `multiIf` (supporting both legacy `db.system` and modern `db.system.name` semantic conventions). Verified `LEFT ANTI JOIN` prevents instrumented cross-service calls from generating redundant hostname edges.
+  - **TelemetryQueryService & Reading Rules**: Reading rule documented and implemented: `FINAL` is used for narrow-window dashboard and topology queries (< 24h) for exact on-the-fly deduplication across parts; `argMax(..., updated_at)` is used for broad multi-day aggregations (>= 24h) to avoid part-merge overhead.
+  - **Live Read APIs**: `GET /api/v1/services/topology` (declared before `/services/{id}`), `GET /api/v1/services`, `GET /api/v1/services/{id}`, and `GET /api/v1/overview/series`. All protected by session auth and strictly org-scoped.
+  - **Test Suite**: 23/23 tests passing via `make test` inside pinned Python 3.12.16 container.
+  - **Real OTel Demo Edges**: Computed live edge `frontend -> productcatalogservice` (2 calls, 0 errors, 6.34 ms p95) in ClickHouse.
 
 ## In progress
 - (none yet)
 
 ## Pending (MVP order)
 1. Auth, organizations, invites, Owner/Member roles
-4. Service dependency graph from traces
 5. Anomaly detection (rolling baseline + z-score) with fault-injection evaluation
 6. RCA v1 with documented confidence formula (docs/RCA.md)
 7. Incidents + email/Slack alerts

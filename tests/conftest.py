@@ -13,8 +13,8 @@ env_path = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=env_path)
 
 root_dir = Path(__file__).resolve().parent.parent
-for candidate in [root_dir / "backend", root_dir]:
-    if (candidate / "app").exists() and str(candidate) not in sys.path:
+for candidate in [root_dir / "backend", root_dir / "ai-engine", root_dir]:
+    if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
 from app.config import settings
