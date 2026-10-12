@@ -6,7 +6,7 @@ from httpx import AsyncClient
 
 from app.config import settings
 from app.ingest.auth import get_pg_pool
-from app.core.auth import hash_session_token
+from app.core.security import hash_token
 from engine.rollup import recompute_window
 
 
@@ -31,7 +31,7 @@ async def create_test_session(org_id: str) -> str:
     """Helper creating a valid PostgreSQL session for testing session-authenticated endpoints."""
     pool = await get_pg_pool()
     token = f"sess_{uuid.uuid4().hex}"
-    token_hash = hash_session_token(token)
+    token_hash = hash_token(token)
     user_id = uuid.uuid4()
     org_uuid = uuid.UUID(org_id)
 
@@ -54,6 +54,17 @@ async def create_test_session(org_id: str) -> str:
             """,
             user_id, f"test_{user_id.hex[:8]}@example.com"
         )
+        # Ensure organization membership exists under local tenant RLS context
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.current_org_id', $1, true);", str(org_uuid))
+            await conn.execute(
+                """
+                INSERT INTO organization_members (org_id, user_id, role)
+                VALUES ($1, $2, 'Owner')
+                ON CONFLICT (org_id, user_id) DO NOTHING;
+                """,
+                org_uuid, user_id
+            )
         # Create session
         await conn.execute(
             """
@@ -372,7 +383,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # Org A topology request
     res_a = await async_client.get(
         "/api/v1/services/topology",
-        headers={"Authorization": f"Bearer {token_a}"}
+        cookies={"session_token": token_a}
     )
     assert res_a.status_code == 200
     data_a = res_a.json()
@@ -386,7 +397,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # Org B topology request
     res_b = await async_client.get(
         "/api/v1/services/topology",
-        headers={"Authorization": f"Bearer {token_b}"}
+        cookies={"session_token": token_b}
     )
     assert res_b.status_code == 200
     data_b = res_b.json()
@@ -400,7 +411,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # 3. Test GET /api/v1/services
     svc_res_a = await async_client.get(
         "/api/v1/services",
-        headers={"Authorization": f"Bearer {token_a}"}
+        cookies={"session_token": token_a}
     )
     assert svc_res_a.status_code == 200
     svc_data_a = svc_res_a.json()
@@ -411,9 +422,91 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # 4. Test GET /api/v1/overview/series
     overview_res_a = await async_client.get(
         "/api/v1/overview/series?time_range=1h&step_seconds=60",
-        headers={"Authorization": f"Bearer {token_a}"}
+        cookies={"session_token": token_a}
     )
     assert overview_res_a.status_code == 200
     overview_data = overview_res_a.json()
     assert overview_data["time_range"] == "1h"
     assert len(overview_data["points"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_trace_with_missing_client_span(async_client: AsyncClient):
+    """
+    Validates that a trace containing a SERVER span with a parent_span_id
+    referencing a missing/dropped CLIENT span is handled gracefully:
+    - Span aggregates into service_metrics_1m cleanly
+    - No phantom or broken edges are created in service_dependencies_windowed
+    - Service endpoints and topology endpoints respond with 200 OK
+    """
+    org_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    w_start = now - timedelta(minutes=10)
+    w_end = w_start + timedelta(minutes=1)
+
+    trace_id = f"trace_missing_client_{uuid.uuid4().hex[:12]}"
+    server_span_id = uuid.uuid4().hex[:16]
+    orphan_parent_id = "orphan_parent_0001"
+
+    # Insert only the SERVER span (CLIENT span is intentionally omitted/missing)
+    orphan_server_span = {
+        "org_id": org_id,
+        "start_time": w_start + timedelta(seconds=25),
+        "service_name": "orphan-receiver-svc",
+        "status_code": "OK",
+        "trace_id": trace_id,
+        "span_id": server_span_id,
+        "parent_span_id": orphan_parent_id,
+        "span_name": "handle_request",
+        "span_kind": "SERVER",
+        "duration_ns": 42_000_000,
+    }
+    insert_spans([orphan_server_span])
+
+    # Recompute window
+    ch_worker = get_ch_client(user="microinsight_worker")
+    recompute_window(ch_worker, w_start, w_end)
+
+    # Verify service_metrics_1m contains orphan-receiver-svc
+    metrics_row = ch_worker.query(
+        """
+        SELECT service_name, request_count
+        FROM service_metrics_1m FINAL
+        WHERE org_id = %(org_id)s AND window_start = %(w_start)s AND service_name = 'orphan-receiver-svc'
+        """,
+        parameters={"org_id": org_id, "w_start": w_start}
+    ).result_rows
+    assert len(metrics_row) == 1
+    assert metrics_row[0][0] == "orphan-receiver-svc"
+    assert metrics_row[0][1] == 1
+
+    # Verify no dependencies were matched for orphan-receiver-svc as a callee
+    dep_rows = ch_worker.query(
+        """
+        SELECT caller_service, callee_service
+        FROM service_dependencies_windowed FINAL
+        WHERE org_id = %(org_id)s AND window_start = %(w_start)s AND callee_service = 'orphan-receiver-svc'
+        """,
+        parameters={"org_id": org_id, "w_start": w_start}
+    ).result_rows
+    assert len(dep_rows) == 0
+
+    # Verify API endpoints work with session auth
+    session_token = await create_test_session(org_id)
+    svc_res = await async_client.get(
+        "/api/v1/services",
+        cookies={"session_token": session_token}
+    )
+    assert svc_res.status_code == 200
+    svc_data = svc_res.json()
+    assert any(s["name"] == "orphan-receiver-svc" for s in svc_data["services"])
+
+    top_res = await async_client.get(
+        "/api/v1/services/topology",
+        cookies={"session_token": session_token}
+    )
+    assert top_res.status_code == 200
+    top_data = top_res.json()
+    # No phantom edges created for orphan-receiver-svc
+    assert not any(e["target"] == "orphan-receiver-svc" for e in top_data["edges"])
+

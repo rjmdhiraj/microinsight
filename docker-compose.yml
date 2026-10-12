@@ -16,7 +16,7 @@ services:
       - ./infra/postgres/init_rls.sql:/docker-entrypoint-initdb.d/02_init_rls.sql:ro
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-microinsight}"]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-microinsight}" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -38,7 +38,7 @@ services:
       - ./infra/clickhouse/init_users.sh:/docker-entrypoint-initdb.d/02_init_users.sh:ro
       - clickhouse-data:/var/lib/clickhouse
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:8123/ping" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -47,13 +47,13 @@ services:
     image: redis:7.4.12-alpine
     container_name: microinsight-redis
     restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?}"]
+    command: [ "redis-server", "--requirepass", "${REDIS_PASSWORD:?}" ]
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?}", "ping"]
+      test: [ "CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?}", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -63,7 +63,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: microinsight-migrate
-    command: ["alembic", "upgrade", "head"]
+    command: [ "alembic", "upgrade", "head" ]
     restart: "no"
     depends_on:
       postgres:
@@ -119,7 +119,7 @@ services:
       - ./tests:/app/tests:ro
       - ./.env:/app/.env:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -158,7 +158,7 @@ services:
     volumes:
       - ./ai-engine/engine:/app/engine:ro
     healthcheck:
-      test: ["CMD", "python", "healthcheck.py"]
+      test: [ "CMD", "python", "healthcheck.py" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -181,7 +181,7 @@ services:
     image: otel/opentelemetry-collector-contrib:0.165.0
     container_name: microinsight-otel-collector
     restart: unless-stopped
-    command: ["--config=/etc/otelcol/config.yaml"]
+    command: [ "--config=/etc/otelcol/config.yaml" ]
     volumes:
       - ./infra/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
     environment:

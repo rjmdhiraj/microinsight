@@ -1,7 +1,7 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-20 (Task 4 Service Rollups, Dependency Graph & Read APIs)
+**Last updated:** 2026-11-20 (Task 4 Authentication, Organizations, RBAC & Ingestion Keys)
 
 ## Completed (implemented AND tested)
 - **UI Prototype Track [prototype, mock data] (`docs/DESIGN.md` Steps 1-2)**:
@@ -29,20 +29,29 @@
   - 5 MB compressed / 20 MB decompressed limits (413), rate limiting (429), Luhn PAN redaction before truncation, Unix timestamps preserved.
   - Bounded ring buffer with ClickHouse bulk write as `microinsight_ingest`, HTTP 429 backpressure.
   - OTel demo app (`productcatalogservice`) and collector streaming telemetry to ClickHouse.
-- **Service Rollups, Dependency Graph & Read APIs (`Task 4`) [done]**:
+- **Service Rollups, Dependency Graph & Read APIs (`Task 4 - Rollups & Graph`) [done]**:
   - **ARQ Worker Rollup**: Scheduled every minute, recomputes whole-minute discrete windows with late-span lookback into `service_metrics_1m` and `service_dependencies_windowed` `ReplacingMergeTree(updated_at)`. Verified completely idempotent (recomputing does not change counts).
   - **Dependency Join**: Matches SERVER span `parent_span_id` to CLIENT `span_id` on matching `org_id` and `trace_id` with bounded time constraints. Proven that tenants with colliding trace and span IDs never see each other's callers.
   - **Inferred Nodes**: Inferred uninstrumented dependencies (databases, caches, external APIs) from CLIENT spans using `multiIf` (supporting both legacy `db.system` and modern `db.system.name` semantic conventions). Verified `LEFT ANTI JOIN` prevents instrumented cross-service calls from generating redundant hostname edges.
   - **TelemetryQueryService & Reading Rules**: Reading rule documented and implemented: `FINAL` is used for narrow-window dashboard and topology queries (< 24h) for exact on-the-fly deduplication across parts; `argMax(..., updated_at)` is used for broad multi-day aggregations (>= 24h) to avoid part-merge overhead.
   - **Live Read APIs**: `GET /api/v1/services/topology` (declared before `/services/{id}`), `GET /api/v1/services`, `GET /api/v1/services/{id}`, and `GET /api/v1/overview/series`. All protected by session auth and strictly org-scoped.
-  - **Test Suite**: 23/23 tests passing via `make test` inside pinned Python 3.12.16 container.
   - **Real OTel Demo Edges**: Computed live edge `frontend -> productcatalogservice` (2 calls, 0 errors, 6.34 ms p95) in ClickHouse.
+  - **Missing Client Span Trace**: Validated traces containing SERVER spans with orphan/missing CLIENT spans cleanly aggregate into service metrics with no phantom edges or crashes.
+- **Authentication, Organizations, RBAC & Ingestion Keys (`Task 4 - Auth & RBAC`) [done]**:
+  - **Argon2id & Secure Sessions**: Argon2id password hashing (`argon2-cffi`), server-side sessions stored in Redis fast-path cache (300s TTL) and PostgreSQL `sessions` table (token hashes only). httpOnly, Secure, SameSite=Lax session cookies.
+  - **CSRF & Rate Limiting**: Double-submit CSRF token validation on all mutating requests. Login rate limit of 5 attempts per 15 minutes per (IP, email) returning HTTP 429 with `Retry-After: 900`. Anti-enumeration guarantees on registration and password reset.
+  - **Multi-Tenant RLS & RBAC**: Automated transaction-local `set_config('app.current_org_id', :id, true)` on all authenticated requests. Strict backend RBAC enforcing Owner-only permissions for org updates, invitations, and API keys. Pre-auth memberships resolved via `list_user_memberships` SECURITY DEFINER function.
+  - **Endpoints**:
+    - Auth: `register`, `verify-email`, `login`, `logout`, `password-reset-request`, `password-reset-confirm`, `/auth/me`, `/auth/sessions`, `DELETE /auth/sessions/{id}`.
+    - Organizations & Members: `GET /api/v1/orgs/current`, `PATCH /api/v1/orgs/current` (Owner-only), `GET /api/v1/orgs/members`, `GET /api/v1/orgs/invites`, `POST /api/v1/orgs/invites` (Owner-only), `DELETE /api/v1/orgs/invites/{id}` (Owner-only), `POST /api/v1/orgs/invites/{token}/accept` (PostgreSQL `accept_invitation` security definer call with email matching & verification checks).
+    - API Keys: `GET /api/v1/api-keys`, `POST /api/v1/api-keys` (Owner-only, displays raw `pk_live_...` key once), `DELETE /api/v1/api-keys/{id}` (Owner-only, immediate Redis cache purge).
+    - Onboarding: `GET /api/v1/onboarding/ingestion-check`.
+  - **Test Suite**: 36/36 tests passing via `pytest -v` against real Docker containers.
 
 ## In progress
 - (none yet)
 
 ## Pending (MVP order)
-1. Auth, organizations, invites, Owner/Member roles
 5. Anomaly detection (rolling baseline + z-score) with fault-injection evaluation
 6. RCA v1 with documented confidence formula (docs/RCA.md)
 7. Incidents + email/Slack alerts
