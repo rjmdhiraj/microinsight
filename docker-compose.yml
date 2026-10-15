@@ -75,6 +75,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:-microinsight}
       MIGRATION_DATABASE_URL: postgresql+asyncpg://microinsight_migrator:${POSTGRES_MIGRATOR_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-microinsight}
+    volumes:
+      - ./backend/alembic:/app/alembic:ro
 
   backend:
     build:
@@ -114,6 +116,7 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
       - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
       - ./backend/pyproject.toml:/app/pyproject.toml:ro
       - ./ai-engine/engine:/app/engine:ro
       - ./tests:/app/tests:ro

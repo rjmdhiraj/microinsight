@@ -154,7 +154,7 @@ async def test_tenant_isolation_all_tables():
             service_a_id, org_a
         )
         await super_conn.execute(
-            "INSERT INTO anomalies (id, org_id, service_id, metric_name, baseline_median, baseline_mad, observed_value, modified_z_score, detected_at, status) VALUES ($1, $2, $3, 'latency_p95', 100.0, 10.0, 250.0, 4.5, now(), 'active');",
+            "INSERT INTO anomalies (id, org_id, service_id, metric_name, baseline_median, baseline_mad, observed_value, modified_z_score, detected_at, status, onset_bucket) VALUES ($1, $2, $3, 'latency_p95', 100.0, 10.0, 250.0, 4.5, now(), 'active', now());",
             anom_a_id, org_a, service_a_id
         )
         await super_conn.execute(

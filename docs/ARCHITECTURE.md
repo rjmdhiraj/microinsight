@@ -428,7 +428,10 @@ erDiagram
         float observed_value
         float modified_z_score
         timestamp detected_at
-        varchar status "active | resolved"
+        timestamp onset_bucket
+        timestamp confirmed_at
+        varchar status "pending | confirmed | active | resolved"
+        timestamp created_at
     }
 
     INCIDENTS {

@@ -18,7 +18,7 @@ def resolve_host(host: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_connecting_as_microinsight_app_is_not_rolsuper_and_not_rolbypassrls():
+async def test_postgres_app_role_privilege_boundaries():
     """Connecting directly as microinsight_app: verify it has neither rolsuper nor rolbypassrls."""
     host = resolve_host(os.getenv("POSTGRES_HOST", "127.0.0.1"))
     port = int(os.getenv("POSTGRES_PORT", "5432"))

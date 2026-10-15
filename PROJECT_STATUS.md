@@ -1,7 +1,7 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-20 (Task 4 Authentication, Organizations, RBAC & Ingestion Keys)
+**Last updated:** 2026-11-20 (Task 6 Anomaly Detection & Fault-Injection Harness)
 
 ## Completed (implemented AND tested)
 - **UI Prototype Track [prototype, mock data] (`docs/DESIGN.md` Steps 1-2)**:
@@ -39,20 +39,31 @@
   - **Missing Client Span Trace**: Validated traces containing SERVER spans with orphan/missing CLIENT spans cleanly aggregate into service metrics with no phantom edges or crashes.
 - **Authentication, Organizations, RBAC & Ingestion Keys (`Task 4 - Auth & RBAC`) [done]**:
   - **Argon2id & Secure Sessions**: Argon2id password hashing (`argon2-cffi`), server-side sessions stored in Redis fast-path cache (300s TTL) and PostgreSQL `sessions` table (token hashes only). httpOnly, Secure, SameSite=Lax session cookies.
-  - **CSRF & Rate Limiting**: Double-submit CSRF token validation on all mutating requests. Login rate limit of 5 attempts per 15 minutes per (IP, email) returning HTTP 429 with `Retry-After: 900`. Anti-enumeration guarantees on registration and password reset.
+  - **CSRF & Rate Limiting**: Double-submit CSRF token validation on all mutating requests. Login rate limit of 5 attempts per 15 minutes per (IP, email) returning HTTP 429 with `Retry-After: 900`, plus global per-email limiter. Trusted reverse proxy X-Forwarded-For resolution. Anti-enumeration guarantees on registration and password reset.
   - **Multi-Tenant RLS & RBAC**: Automated transaction-local `set_config('app.current_org_id', :id, true)` on all authenticated requests. Strict backend RBAC enforcing Owner-only permissions for org updates, invitations, and API keys. Pre-auth memberships resolved via `list_user_memberships` SECURITY DEFINER function.
-  - **Endpoints**:
-    - Auth: `register`, `verify-email`, `login`, `logout`, `password-reset-request`, `password-reset-confirm`, `/auth/me`, `/auth/sessions`, `DELETE /auth/sessions/{id}`.
-    - Organizations & Members: `GET /api/v1/orgs/current`, `PATCH /api/v1/orgs/current` (Owner-only), `GET /api/v1/orgs/members`, `GET /api/v1/orgs/invites`, `POST /api/v1/orgs/invites` (Owner-only), `DELETE /api/v1/orgs/invites/{id}` (Owner-only), `POST /api/v1/orgs/invites/{token}/accept` (PostgreSQL `accept_invitation` security definer call with email matching & verification checks).
-    - API Keys: `GET /api/v1/api-keys`, `POST /api/v1/api-keys` (Owner-only, displays raw `pk_live_...` key once), `DELETE /api/v1/api-keys/{id}` (Owner-only, immediate Redis cache purge).
-    - Onboarding: `GET /api/v1/onboarding/ingestion-check`.
-  - **Test Suite**: 36/36 tests passing via `pytest -v` against real Docker containers.
+  - **Endpoints**: Auth, Organizations, Members, Invites, API Keys, Onboarding endpoints.
+- **Anomaly Detection & Fault-Injection Evaluation (`Task 6`) [done]**:
+  - **Schema Evolution (Migration 0003)**: Added `onset_bucket` (TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()), `confirmed_at` (nullable), status check constraint `('pending', 'confirmed', 'active', 'resolved')`, and composite query indexes on `anomalies`.
+  - **Median/MAD Detector Engine (`ai-engine/engine/anomaly.py`)**:
+    - Evaluates 1-minute discrete buckets against a trailing 24h baseline strictly excluding current bucket and active/confirmed `Incident` windows.
+    - One-sided tests for latency, error rate, CPU, memory; two-sided tests for throughput.
+    - Per-metric epsilon: latency (5.0 ms), error rate (0.5%), throughput (2.0 req/min), resource (2.0%).
+    - Dynamic volume and magnitude gates loaded per org from `anomaly_settings`.
+    - Mandatory 2-consecutive bucket confirmation rule: bucket 1 inserted as `pending`, bucket 2 confirmed preserving initial `onset_bucket`.
+    - Cold-start heuristics for baselines with $N < 180$ buckets (error rate $> 5.0\%$, latency $> 2000\text{ ms}$ and $> 3 \times \text{median}$).
+    - Memory leak trend rule via trailing 30-minute OLS linear regression ($m > 0, R^2 > 0.85$, growth $> 25\%$).
+    - Edge-level anomaly detection for inferred nodes from `service_dependencies_windowed`.
+  - **ARQ Scheduled Worker Job**: Registered `evaluate_anomalies_task` every minute (`second=5`) iterating across active tenants via `list_active_org_ids()` and transaction-local `set_config('app.current_org_id', :id, true)`.
+  - **Unit Test Suite (`tests/test_anomaly_detector.py`)**: 8 tests covering known spikes, normal noise resilience, zero-variance flatlines, sawtooth memory vs monotonic leak, cold-start rules, one-sided directional behavior, and real-database 2-consecutive bucket state reconciliation. Total test suite: 44/44 passing.
+  - **Evaluation Harness (`tests/evaluation/eval_anomaly_harness.py` & `docs/evaluation/anomaly_results.md`)**:
+    - 180-bucket warm baseline (3.0 hours).
+    - Injected OTel demo faults: `productCatalogLockContention`, `productCatalogFailure`, `webInteractionSlowdown`, `emailMemoryLeak`, and fault-free periods.
+    - Real measured metrics: Overall Precision 100.0%, Recall 69.1%, False Positive Rate 0.0%, Detection Latency 1.0 min avg (17 min for monotonic memory growth).
 
 ## In progress
 - (none yet)
 
 ## Pending (MVP order)
-5. Anomaly detection (rolling baseline + z-score) with fault-injection evaluation
 6. RCA v1 with documented confidence formula (docs/RCA.md)
 7. Incidents + email/Slack alerts
 8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
@@ -67,5 +78,9 @@ Billing, Terraform/AWS, Kubernetes, admin dashboard, OAuth, audit logs UI, Isola
 - **ARQ Redis Dependency Constraint**: `arq==0.28.0` requires `redis[hiredis]<6,>=4.2.0` (proven via package metadata requirements). Python `redis` is pinned to `5.3.1` until ARQ adds support for redis-py 8.x/6.x.
 
 ## Evaluation results (real numbers only)
-- Anomaly detection precision / recall / detection latency: not yet measured
+- Anomaly detection precision / recall / detection latency:
+  - Overall Precision: 100.0%
+  - Overall Recall: 69.1%
+  - Overall False Positive Rate (FPR): 0.0%
+  - Detection Latency: 1.0 min (instantaneous faults: lock contention, crashing service, cascading latency), 17.0 min (gradual monotonic memory leak)
 - RCA top-1 accuracy on injected faults: not yet measured

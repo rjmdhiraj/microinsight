@@ -6,8 +6,10 @@ from typing import Optional
 from arq.connections import RedisSettings
 from arq.cron import cron
 import clickhouse_connect
+import asyncpg
 
 from engine.rollup import recompute_window
+from engine.anomaly import MedianMADAnomalyDetector
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ai_engine_worker")
@@ -30,12 +32,30 @@ def get_clickhouse_client() -> clickhouse_connect.driver.Client:
     )
 
 
+async def get_pg_pool() -> asyncpg.Pool:
+    dsn = os.getenv("DATABASE_URL")
+    if not dsn:
+        host = os.getenv("POSTGRES_HOST", "localhost")
+        port = int(os.getenv("POSTGRES_PORT", "5432"))
+        user = os.getenv("POSTGRES_USER", "microinsight_app")
+        password = os.getenv("POSTGRES_PASSWORD", "pg_app_secret_dev_def")
+        db = os.getenv("POSTGRES_DB", "microinsight")
+        dsn = f"postgresql://{user}:{password}@{host}:{port}/{db}"
+    elif dsn.startswith("postgresql+asyncpg://"):
+        dsn = dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return await asyncpg.create_pool(dsn, min_size=2, max_size=10)
+
+
 async def startup(ctx):
     logger.info("MicroInsight AI Engine ARQ Worker initialized.")
     try:
         ctx["ch_client"] = get_clickhouse_client()
     except Exception as e:
         logger.error(f"Failed to initialize ClickHouse client: {e}")
+    try:
+        ctx["pg_pool"] = await get_pg_pool()
+    except Exception as e:
+        logger.error(f"Failed to initialize PostgreSQL pool: {e}")
 
 
 async def shutdown(ctx):
@@ -43,6 +63,9 @@ async def shutdown(ctx):
     ch_client: Optional[clickhouse_connect.driver.Client] = ctx.get("ch_client")
     if ch_client:
         ch_client.close()
+    pg_pool: Optional[asyncpg.Pool] = ctx.get("pg_pool")
+    if pg_pool:
+        await pg_pool.close()
 
 
 async def aggregate_dependencies_task(ctx):
@@ -79,15 +102,64 @@ async def aggregate_dependencies_task(ctx):
 
 
 async def evaluate_anomalies_task(ctx):
-    """1-minute scheduled job to compute Median/MAD anomalies."""
+    """
+    1-minute scheduled job to compute Median/MAD anomalies across all active organizations.
+    Uses list_active_org_ids() SECURITY DEFINER function to discover active tenants,
+    then executes per-org evaluations inside transaction-local set_config('app.current_org_id', :id, true)
+    to strictly enforce multi-tenant isolation.
+    """
     logger.info("Executing scheduled anomaly detection task...")
-    return {"status": "completed"}
+    pg_pool = ctx.get("pg_pool")
+    if not pg_pool:
+        pg_pool = await get_pg_pool()
+        ctx["pg_pool"] = pg_pool
+
+    ch_client = ctx.get("ch_client")
+    if not ch_client:
+        ch_client = get_clickhouse_client()
+        ctx["ch_client"] = ch_client
+
+    detector = MedianMADAnomalyDetector(ch_client)
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    # Target closed 1-minute bucket [T-2m, T-1m)
+    target_bucket = now - timedelta(minutes=2)
+
+    try:
+        async with pg_pool.acquire() as conn:
+            org_rows = await conn.fetch("SELECT org_id FROM list_active_org_ids();")
+
+        active_org_ids = [str(r["org_id"]) for r in org_rows]
+        total_confirmed = 0
+
+        for org_id in active_org_ids:
+            try:
+                async with pg_pool.acquire() as conn:
+                    async with conn.transaction():
+                        await conn.execute("SELECT set_config('app.current_org_id', $1, true);", org_id)
+                        confirmed = await detector.evaluate_org(conn, org_id, target_bucket)
+                        total_confirmed += len(confirmed)
+            except Exception as e:
+                logger.error(f"Failed anomaly evaluation for org {org_id}: {e}", exc_info=True)
+
+        logger.info(
+            f"Anomaly evaluation completed for {len(active_org_ids)} orgs at bucket {target_bucket}: {total_confirmed} confirmed anomalies."
+        )
+        return {
+            "status": "completed",
+            "target_bucket": str(target_bucket),
+            "org_count": len(active_org_ids),
+            "confirmed_count": total_confirmed
+        }
+    except Exception as e:
+        logger.error(f"Error in evaluate_anomalies_task: {e}", exc_info=True)
+        raise
 
 
 class WorkerSettings:
     functions = [aggregate_dependencies_task, evaluate_anomalies_task]
     cron_jobs = [
-        cron(aggregate_dependencies_task, second=0)
+        cron(aggregate_dependencies_task, second=0),
+        cron(evaluate_anomalies_task, second=5),
     ]
     on_startup = startup
     on_shutdown = shutdown

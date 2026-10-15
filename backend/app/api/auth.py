@@ -1,6 +1,7 @@
 import json
 import logging
 import uuid
+import ipaddress
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 from fastapi import APIRouter, Request, Response, HTTPException, status, Depends, Cookie
@@ -28,11 +29,20 @@ logger = logging.getLogger("microinsight.api.auth")
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication & Sessions"])
 
 
+def is_trusted_proxy(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return False
+
+
 def get_client_ip(request: Request) -> str:
+    peer_ip = request.client.host if request.client else "127.0.0.1"
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
+    if forwarded and is_trusted_proxy(peer_ip):
         return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
+    return peer_ip
 
 
 @router.post("/register", response_model=RegisterResponse)
@@ -142,14 +152,23 @@ async def login(req: LoginRequest, request: Request, response: Response):
     normalized_email = req.email.lower().strip()
     ip = get_client_ip(request)
     redis = await get_redis_client()
-    rate_limit_key = f"ratelimit:login:{ip}:{normalized_email}"
+    rate_limit_ip_key = f"ratelimit:login:{ip}:{normalized_email}"
+    rate_limit_email_key = f"ratelimit:login:email:{normalized_email}"
 
-    # 1. Check rate limit
-    current_attempts = await redis.get(rate_limit_key)
-    if current_attempts and int(current_attempts) >= 5:
+    # 1. Check rate limits (5 per (IP, email) and 10 per email across all IPs)
+    current_ip_attempts = await redis.get(rate_limit_ip_key)
+    if current_ip_attempts and int(current_ip_attempts) >= 5:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed login attempts. Account temporarily locked.",
+            headers={"Retry-After": "900"}
+        )
+
+    current_email_attempts = await redis.get(rate_limit_email_key)
+    if current_email_attempts and int(current_email_attempts) >= 10:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts for this email address. Account temporarily locked.",
             headers={"Retry-After": "900"}
         )
 
@@ -166,10 +185,12 @@ async def login(req: LoginRequest, request: Request, response: Response):
         )
 
     if not user_row or not verify_password(req.password, user_row["hashed_password"]):
-        # Increment failed login attempts (expires in 15 mins)
+        # Increment failed login attempts on both (IP, email) and per-email keys
         pipe = redis.pipeline()
-        pipe.incr(rate_limit_key)
-        pipe.expire(rate_limit_key, 900)
+        pipe.incr(rate_limit_ip_key)
+        pipe.expire(rate_limit_ip_key, 900)
+        pipe.incr(rate_limit_email_key)
+        pipe.expire(rate_limit_email_key, 900)
         await pipe.execute()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -210,8 +231,11 @@ async def login(req: LoginRequest, request: Request, response: Response):
     org_id = membership["org_id"]
     role = membership["role"]
 
-    # 4. Clear rate limit counter on success
-    await redis.delete(rate_limit_key)
+    # 4. Clear rate limit counters on success
+    pipe = redis.pipeline()
+    pipe.delete(rate_limit_ip_key)
+    pipe.delete(rate_limit_email_key)
+    await pipe.execute()
 
     # 5. Prevent session fixation by generating a completely new session token
     raw_session_token = generate_token(32)

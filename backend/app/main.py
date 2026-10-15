@@ -11,7 +11,7 @@ import redis.asyncio as aioredis
 from app.config import settings
 from app.ingest.buffer import ingest_buffer
 from app.api.ingest import router as ingest_router
-from app.api.auth import router as auth_router, get_me as auth_get_me
+from app.api.auth import router as auth_router
 from app.api.orgs import router as orgs_router, onboarding_router
 from app.api.apikeys import router as apikeys_router
 from app.core.auth import get_current_session, AuthenticatedSession
@@ -49,7 +49,6 @@ app.include_router(auth_router)
 app.include_router(orgs_router)
 app.include_router(onboarding_router)
 app.include_router(apikeys_router)
-app.get("/auth/me", include_in_schema=False)(auth_get_me)
 
 
 class HealthResponse(BaseModel):
