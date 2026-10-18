@@ -1,0 +1,23 @@
+{
+  "$schema": "https://flagd.dev/schema/v0/flags.json",
+  "flags": {
+    "productCatalogFailure": {
+      "state": "ENABLED",
+      "description": "Fail product catalog service on a specific product",
+      "defaultVariant": "off",
+      "variants": {
+        "off": false,
+        "on": true
+      }
+    },
+    "productCatalogLockContention": {
+      "state": "ENABLED",
+      "description": "Trigger lock contention on the product catalog database",
+      "defaultVariant": "off",
+      "variants": {
+        "off": false,
+        "on": true
+      }
+    }
+  }
+}

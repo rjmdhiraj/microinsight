@@ -16,11 +16,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # 1. Add onset_bucket column
-    op.execute("ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS onset_bucket TIMESTAMP WITH TIME ZONE DEFAULT now();")
+    # 1. Add onset_bucket column (NOT NULL, NO default - must be explicitly supplied by caller)
+    op.execute("ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS onset_bucket TIMESTAMP WITH TIME ZONE;")
     op.execute("UPDATE anomalies SET onset_bucket = detected_at WHERE onset_bucket IS NULL;")
     op.execute("ALTER TABLE anomalies ALTER COLUMN onset_bucket SET NOT NULL;")
-    op.execute("ALTER TABLE anomalies ALTER COLUMN onset_bucket SET DEFAULT now();")
 
     # 2. Add confirmed_at column
     op.execute("ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP WITH TIME ZONE;")

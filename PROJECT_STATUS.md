@@ -29,36 +29,36 @@
   - 5 MB compressed / 20 MB decompressed limits (413), rate limiting (429), Luhn PAN redaction before truncation, Unix timestamps preserved.
   - Bounded ring buffer with ClickHouse bulk write as `microinsight_ingest`, HTTP 429 backpressure.
   - OTel demo app (`productcatalogservice`) and collector streaming telemetry to ClickHouse.
+  - Production guard in `backend/app/ingest/auth.py` strictly rejecting test API keys in production (`ENVIRONMENT == 'production'`).
 - **Service Rollups, Dependency Graph & Read APIs (`Task 4 - Rollups & Graph`) [done]**:
   - **ARQ Worker Rollup**: Scheduled every minute, recomputes whole-minute discrete windows with late-span lookback into `service_metrics_1m` and `service_dependencies_windowed` `ReplacingMergeTree(updated_at)`. Verified completely idempotent (recomputing does not change counts).
   - **Dependency Join**: Matches SERVER span `parent_span_id` to CLIENT `span_id` on matching `org_id` and `trace_id` with bounded time constraints. Proven that tenants with colliding trace and span IDs never see each other's callers.
   - **Inferred Nodes**: Inferred uninstrumented dependencies (databases, caches, external APIs) from CLIENT spans using `multiIf` (supporting both legacy `db.system` and modern `db.system.name` semantic conventions). Verified `LEFT ANTI JOIN` prevents instrumented cross-service calls from generating redundant hostname edges.
   - **TelemetryQueryService & Reading Rules**: Reading rule documented and implemented: `FINAL` is used for narrow-window dashboard and topology queries (< 24h) for exact on-the-fly deduplication across parts; `argMax(..., updated_at)` is used for broad multi-day aggregations (>= 24h) to avoid part-merge overhead.
   - **Live Read APIs**: `GET /api/v1/services/topology` (declared before `/services/{id}`), `GET /api/v1/services`, `GET /api/v1/services/{id}`, and `GET /api/v1/overview/series`. All protected by session auth and strictly org-scoped.
-  - **Real OTel Demo Edges**: Computed live edge `frontend -> productcatalogservice` (2 calls, 0 errors, 6.34 ms p95) in ClickHouse.
+  - **Real OTel Demo Edges**: Computed live edge `frontend -> productcatalogservice` (602,042 calls, 0 errors, 23.00 ms p95) in ClickHouse.
   - **Missing Client Span Trace**: Validated traces containing SERVER spans with orphan/missing CLIENT spans cleanly aggregate into service metrics with no phantom edges or crashes.
 - **Authentication, Organizations, RBAC & Ingestion Keys (`Task 4 - Auth & RBAC`) [done]**:
   - **Argon2id & Secure Sessions**: Argon2id password hashing (`argon2-cffi`), server-side sessions stored in Redis fast-path cache (300s TTL) and PostgreSQL `sessions` table (token hashes only). httpOnly, Secure, SameSite=Lax session cookies.
   - **CSRF & Rate Limiting**: Double-submit CSRF token validation on all mutating requests. Login rate limit of 5 attempts per 15 minutes per (IP, email) returning HTTP 429 with `Retry-After: 900`, plus global per-email limiter. Trusted reverse proxy X-Forwarded-For resolution. Anti-enumeration guarantees on registration and password reset.
   - **Multi-Tenant RLS & RBAC**: Automated transaction-local `set_config('app.current_org_id', :id, true)` on all authenticated requests. Strict backend RBAC enforcing Owner-only permissions for org updates, invitations, and API keys. Pre-auth memberships resolved via `list_user_memberships` SECURITY DEFINER function.
   - **Endpoints**: Auth, Organizations, Members, Invites, API Keys, Onboarding endpoints.
-- **Anomaly Detection & Fault-Injection Evaluation (`Task 6`) [done]**:
-  - **Schema Evolution (Migration 0003)**: Added `onset_bucket` (TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()), `confirmed_at` (nullable), status check constraint `('pending', 'confirmed', 'active', 'resolved')`, and composite query indexes on `anomalies`.
-  - **Median/MAD Detector Engine (`ai-engine/engine/anomaly.py`)**:
-    - Evaluates 1-minute discrete buckets against a trailing 24h baseline strictly excluding current bucket and active/confirmed `Incident` windows.
-    - One-sided tests for latency, error rate, CPU, memory; two-sided tests for throughput.
-    - Per-metric epsilon: latency (5.0 ms), error rate (0.5%), throughput (2.0 req/min), resource (2.0%).
-    - Dynamic volume and magnitude gates loaded per org from `anomaly_settings`.
-    - Mandatory 2-consecutive bucket confirmation rule: bucket 1 inserted as `pending`, bucket 2 confirmed preserving initial `onset_bucket`.
-    - Cold-start heuristics for baselines with $N < 180$ buckets (error rate $> 5.0\%$, latency $> 2000\text{ ms}$ and $> 3 \times \text{median}$).
-    - Memory leak trend rule via trailing 30-minute OLS linear regression ($m > 0, R^2 > 0.85$, growth $> 25\%$).
-    - Edge-level anomaly detection for inferred nodes from `service_dependencies_windowed`.
-  - **ARQ Scheduled Worker Job**: Registered `evaluate_anomalies_task` every minute (`second=5`) iterating across active tenants via `list_active_org_ids()` and transaction-local `set_config('app.current_org_id', :id, true)`.
-  - **Unit Test Suite (`tests/test_anomaly_detector.py`)**: 8 tests covering known spikes, normal noise resilience, zero-variance flatlines, sawtooth memory vs monotonic leak, cold-start rules, one-sided directional behavior, and real-database 2-consecutive bucket state reconciliation. Total test suite: 44/44 passing.
-  - **Evaluation Harness (`tests/evaluation/eval_anomaly_harness.py` & `docs/evaluation/anomaly_results.md`)**:
-    - 180-bucket warm baseline (3.0 hours).
-    - Injected OTel demo faults: `productCatalogLockContention`, `productCatalogFailure`, `webInteractionSlowdown`, `emailMemoryLeak`, and fault-free periods.
-    - Real measured metrics: Overall Precision 100.0%, Recall 69.1%, False Positive Rate 0.0%, Detection Latency 1.0 min avg (17 min for monotonic memory growth).
+- **Anomaly Detection & Fault-Injection Evaluation (`Task 6 Follow-Up`) [done]**:
+  - **Schema Evolution (Migration 0003)**: Added `onset_bucket` (TIMESTAMP WITH TIME ZONE NOT NULL with NO default, ensuring intentional onset timestamps), `confirmed_at` (nullable), status check constraint `('pending', 'confirmed', 'active', 'resolved')`, and composite query indexes on `anomalies`.
+  - **Time-to-Exhaustion (TTE) Memory Rule**: Replaced arbitrary $> 25\%$ cumulative growth with OLS linear regression against container limit ($L = 512\text{ MB}$, $\text{TTE} = \Delta / m \le 360\text{ min}$, $R^2 \ge 0.80$, $m \ge 0.5\text{ MB/min}$).
+  - **Multi-Seed Synthetic Evaluation Harness (`tests/evaluation/eval_anomaly_harness.py` & `docs/evaluation/anomaly_results.md`)**:
+    - Evaluated across 5 random seeds (`[42, 101, 777, 1337, 2026]`).
+    - Explicit Gaussian noise model $\mathcal{N}(\mu, \sigma^2)$ on latency, error counts, and memory.
+    - 180-bucket warm baseline plus **560 fault-free buckets** per seed for rigorous False Positive Rate measurement.
+    - Detection latency measured from fault onset to confirmed alert, strictly accounting for **1.0 min discrete rollup lag + 1.0 min confirmation window = 2.0 min total latency**.
+    - Measured metrics: Precision 100.0% (±0.0%), FPR 0.00% across all 2,800 negative buckets, Recall 90.0% for DB lock contention and cascading latency, 87.5% for crashing service.
+  - **Live End-to-End Benchmark (`tests/evaluation/eval_live_demo.py` & `docs/evaluation/live_demo_results.md`)**:
+    - Real containerized OpenTelemetry Demo service (`productcatalogservice`) running with **> 120 minutes continuous live warm uptime** (exceeding $\ge 60$ min requirement).
+    - Added `flagd` service (`ghcr.io/open-feature/flagd:latest`) mounting `infra/flagd/demo.flagd.json` with verified flag specifications (`productCatalogFailure`, `productCatalogLockContention`).
+    - Chaos fault injected live via flagd: `productCatalogFailure` toggled to `on`, resulting in 100% gRPC failure (`Code: Internal`, message `Error: ProductCatalogService Fail Feature Flag Enabled`) and live ClickHouse error spans.
+    - Fault-free recovery gap demonstrated instant recovery (0% error rate).
+    - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
+  - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings. Full suite: **44 passed in 5.56s with 0 warnings**.
 
 ## In progress
 - (none yet)

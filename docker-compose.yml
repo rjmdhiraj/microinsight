@@ -196,12 +196,24 @@ services:
       backend:
         condition: service_healthy
 
+  flagd:
+    image: ghcr.io/open-feature/flagd:latest
+    container_name: microinsight-flagd
+    restart: unless-stopped
+    command: [ "start", "--uri", "file:/etc/flagd/demo.flagd.json", "--port", "8013" ]
+    volumes:
+      - ./infra/flagd/demo.flagd.json:/etc/flagd/demo.flagd.json:rw
+    ports:
+      - "127.0.0.1:8013:8013"
+
   demo-app:
     image: ghcr.io/open-telemetry/demo:latest-productcatalogservice
     container_name: microinsight-demo-app
     restart: unless-stopped
     environment:
       PRODUCT_CATALOG_SERVICE_PORT: "3550"
+      FLAGD_HOST: flagd
+      FLAGD_PORT: "8013"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_EXPORTER_OTLP_INSECURE: "true"
       OTEL_SERVICE_NAME: productcatalogservice
@@ -209,6 +221,8 @@ services:
       - "127.0.0.1:3550:3550"
     depends_on:
       otel-collector:
+        condition: service_started
+      flagd:
         condition: service_started
 
 volumes:

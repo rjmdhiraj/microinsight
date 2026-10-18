@@ -103,6 +103,21 @@ async def test_ingest_wrong_or_missing_api_key(async_client: AsyncClient):
     assert res_invalid.status_code == 401
     assert "Invalid" in res_invalid.text
 
+    # 3. Test API key prohibited in production environment
+    from app.config import settings
+    prev_env = settings.ENVIRONMENT
+    try:
+        settings.ENVIRONMENT = "production"
+        res_prod = await async_client.post(
+            "/v1/traces",
+            content=payload,
+            headers={"x-microinsight-api-key": "pk_live_test_key_000000000000000000000000"}
+        )
+        assert res_prod.status_code == 401
+        assert "Test API keys are strictly prohibited in production" in res_prod.json()["detail"]
+    finally:
+        settings.ENVIRONMENT = prev_env
+
 
 @pytest.mark.asyncio
 async def test_cross_tenant_stamping_overwrites_client_org(async_client: AsyncClient):

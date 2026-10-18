@@ -168,9 +168,9 @@ def test_sawtooth_memory_vs_leak():
     """
     Sawtooth memory (periodic GC drops) vs monotonic memory leak:
     - Sawtooth: memory ramps then drops sharply on garbage collection every 6 minutes.
-      R^2 collapses below 0.85 -> must NOT be flagged as a leak!
+      R^2 collapses below 0.80 -> must NOT be flagged as a leak!
     - Monotonic leak: memory steadily ramps from 100 MB to 150 MB over 30 minutes.
-      m > 0, R^2 > 0.85, growth > 25% -> MUST be flagged as a leak!
+      m > 0, R^2 >= 0.80, TTE <= 360 min against 512 MB limit -> MUST be flagged as a leak!
     """
     # 1. Sawtooth pattern across 30 buckets (5 cycles of 0..5 ramp then drop)
     sawtooth = []
@@ -178,20 +178,20 @@ def test_sawtooth_memory_vs_leak():
         sawtooth.extend([100.0, 108.0, 116.0, 124.0, 130.0, 100.0])
     assert len(sawtooth) == 30
 
-    is_saw_leak, saw_metrics = evaluate_memory_trend(sawtooth)
+    is_saw_leak, saw_metrics = evaluate_memory_trend(sawtooth, container_limit_mb=512.0)
     assert is_saw_leak is False
-    assert saw_metrics["r2"] < 0.85
+    assert saw_metrics["r2"] < 0.80
 
-    # 2. Monotonic memory leak across 30 buckets: 100 MB -> 150 MB (+50% growth)
+    # 2. Monotonic memory leak across 30 buckets: 100 MB -> 150 MB (m ~ 1.7 MB/min)
     random.seed(99)
     leak = [100.0 + (i * 1.7) + random.uniform(-0.2, 0.2) for i in range(30)]
     assert len(leak) == 30
 
-    is_mon_leak, leak_metrics = evaluate_memory_trend(leak)
+    is_mon_leak, leak_metrics = evaluate_memory_trend(leak, container_limit_mb=512.0)
     assert is_mon_leak is True
     assert leak_metrics["slope"] > 0
-    assert leak_metrics["r2"] > 0.85
-    assert leak_metrics["growth"] > 0.25
+    assert leak_metrics["r2"] >= 0.80
+    assert 0 < leak_metrics["tte_minutes"] <= 360.0
 
 
 def test_cold_start_rules():

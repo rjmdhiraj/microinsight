@@ -383,7 +383,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # Org A topology request
     res_a = await async_client.get(
         "/api/v1/services/topology",
-        cookies={"session_token": token_a}
+        headers={"Cookie": f"session_token={token_a}"}
     )
     assert res_a.status_code == 200
     data_a = res_a.json()
@@ -397,7 +397,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # Org B topology request
     res_b = await async_client.get(
         "/api/v1/services/topology",
-        cookies={"session_token": token_b}
+        headers={"Cookie": f"session_token={token_b}"}
     )
     assert res_b.status_code == 200
     data_b = res_b.json()
@@ -411,7 +411,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # 3. Test GET /api/v1/services
     svc_res_a = await async_client.get(
         "/api/v1/services",
-        cookies={"session_token": token_a}
+        headers={"Cookie": f"session_token={token_a}"}
     )
     assert svc_res_a.status_code == 200
     svc_data_a = svc_res_a.json()
@@ -422,7 +422,7 @@ async def test_topology_and_services_endpoints_org_scoped(async_client: AsyncCli
     # 4. Test GET /api/v1/overview/series
     overview_res_a = await async_client.get(
         "/api/v1/overview/series?time_range=1h&step_seconds=60",
-        cookies={"session_token": token_a}
+        headers={"Cookie": f"session_token={token_a}"}
     )
     assert overview_res_a.status_code == 200
     overview_data = overview_res_a.json()
@@ -495,7 +495,7 @@ async def test_trace_with_missing_client_span(async_client: AsyncClient):
     session_token = await create_test_session(org_id)
     svc_res = await async_client.get(
         "/api/v1/services",
-        cookies={"session_token": session_token}
+        headers={"Cookie": f"session_token={session_token}"}
     )
     assert svc_res.status_code == 200
     svc_data = svc_res.json()
@@ -503,7 +503,7 @@ async def test_trace_with_missing_client_span(async_client: AsyncClient):
 
     top_res = await async_client.get(
         "/api/v1/services/topology",
-        cookies={"session_token": session_token}
+        headers={"Cookie": f"session_token={session_token}"}
     )
     assert top_res.status_code == 200
     top_data = top_res.json()

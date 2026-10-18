@@ -100,19 +100,26 @@ def compute_modified_z_score(
 
 
 def evaluate_memory_trend(
-    memory_series: Sequence[float]
+    memory_series: Sequence[float],
+    container_limit_mb: float = 512.0,
+    tte_threshold_minutes: float = 360.0,
+    min_sustained_slope_mb_min: float = 0.5,
 ) -> Tuple[bool, Dict[str, float]]:
     """
-    Memory leak trend rule on trailing 30-minute memory usage series (30 buckets):
+    Evaluates memory trend on trailing 30-minute memory usage series (30 discrete buckets)
+    against the container memory limit:
     Fits Ordinary Least Squares (OLS) linear regression: y_t = m * t + c.
     Flags leak if:
-    - slope m > 0 (monotonic positive trend)
-    - R^2 > 0.85 (strict linear consistency, ruling out periodic GC drops/sawteeth)
-    - Cumulative growth > 25% ( (y_last - y_first) / y_first > 0.25 )
+    1. Linear consistency: slope m > 0 and R^2 >= 0.80 (ruling out periodic GC sawtooth drops)
+    2. Imminent memory exhaustion or sustained slope against container limit:
+       - Remaining headroom: Delta = max(0.0, container_limit_mb - y_curr)
+       - Time-to-exhaustion: TTE = Delta / m (minutes until container memory limit breach)
+       - Trigger condition: TTE <= tte_threshold_minutes (<= 360 min / 6 hours)
+         OR slope >= min_sustained_slope_mb_min (>= 0.5 MB/min sustained growth rate)
     """
     n = len(memory_series)
     if n < 30:
-        return False, {"reason": f"insufficient_samples_{n}", "slope": 0.0, "r2": 0.0, "growth": 0.0}
+        return False, {"reason": f"insufficient_samples_{n}", "slope": 0.0, "r2": 0.0, "tte_minutes": -1.0}
 
     # Use the latest 30 buckets
     vals = list(memory_series[-30:])
@@ -125,30 +132,35 @@ def evaluate_memory_trend(
     ss_ty = sum((i - mean_t) * (y - mean_y) for i, y in zip(t, vals))
 
     if ss_tt == 0:
-        return False, {"reason": "zero_time_variance", "slope": 0.0, "r2": 0.0, "growth": 0.0}
+        return False, {"reason": "zero_time_variance", "slope": 0.0, "r2": 0.0, "tte_minutes": -1.0}
 
     slope = ss_ty / ss_tt
     intercept = mean_y - slope * mean_t
 
     ss_tot = sum((y - mean_y) ** 2 for y in vals)
     if ss_tot <= 1e-12:
-        return False, {"reason": "zero_variance", "slope": 0.0, "r2": 0.0, "growth": 0.0}
+        return False, {"reason": "zero_variance", "slope": 0.0, "r2": 0.0, "tte_minutes": -1.0}
 
     ss_res = sum((y - (slope * i + intercept)) ** 2 for i, y in zip(t, vals))
     r2 = max(0.0, 1.0 - (ss_res / ss_tot))
 
-    y_first = vals[0]
-    y_last = vals[-1]
-    denom = max(abs(y_first), 1e-6)
-    growth = (y_last - y_first) / denom
+    y_curr = vals[-1]
+    headroom = max(0.0, container_limit_mb - y_curr)
+    tte_minutes = (headroom / slope) if slope > 0 else float("inf")
 
-    is_leak = (slope > 0) and (r2 > 0.85) and (growth > 0.25)
+    # Leak criteria: sustained positive slope with high linearity (r2 >= 0.80)
+    # AND either TTE within threshold or sustained slope exceeding threshold rate
+    is_leak = (slope > 0) and (r2 >= 0.80) and (
+        (tte_minutes <= tte_threshold_minutes) or (slope >= min_sustained_slope_mb_min)
+    )
+
     return is_leak, {
         "slope": float(slope),
         "r2": float(r2),
-        "growth": float(growth),
-        "y_first": float(y_first),
-        "y_last": float(y_last),
+        "y_curr": float(y_curr),
+        "headroom_mb": float(headroom),
+        "tte_minutes": float(tte_minutes) if math.isfinite(tte_minutes) else -1.0,
+        "container_limit_mb": float(container_limit_mb),
     }
 
 

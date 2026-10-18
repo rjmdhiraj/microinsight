@@ -13,6 +13,16 @@ from tests.test_service_rollups_and_topology import insert_spans, get_ch_client
 from engine.rollup import recompute_window
 
 
+def cookie_headers(cookie_dict: dict | None, extra_headers: dict | None = None) -> dict:
+    """Helper to convert cookies dict to standard RFC 6265 Cookie header to avoid httpx deprecation warnings."""
+    h = dict(extra_headers or {})
+    if cookie_dict:
+        pairs = [f"{k}={v}" for k, v in cookie_dict.items() if v is not None]
+        if pairs:
+            h["Cookie"] = "; ".join(pairs)
+    return h
+
+
 async def register_and_verify_user(
     client: AsyncClient,
     email: str,
@@ -51,7 +61,10 @@ async def login_user(client: AsyncClient, email: str, password: str = "StrongP@s
     csrf_token = res.cookies.get("csrf_token") or data.get("csrf_token")
 
     cookies = {"session_token": session_token, "csrf_token": csrf_token}
-    headers = {"x-csrf-token": csrf_token}
+    headers = {
+        "x-csrf-token": csrf_token,
+        "Cookie": f"session_token={session_token}; csrf_token={csrf_token}",
+    }
     return cookies, headers, data
 
 
@@ -69,16 +82,16 @@ async def test_logout_invalidates_session(async_client: AsyncClient):
     cookies, headers, _ = await login_user(async_client, email)
 
     # 1. Access /api/v1/auth/me successfully
-    me_res = await async_client.get("/api/v1/auth/me", cookies=cookies)
+    me_res = await async_client.get("/api/v1/auth/me", headers=headers)
     assert me_res.status_code == 200
     assert me_res.json()["email"] == email
 
     # 2. Call logout
-    logout_res = await async_client.post("/api/v1/auth/logout", cookies=cookies, headers=headers)
+    logout_res = await async_client.post("/api/v1/auth/logout", headers=headers)
     assert logout_res.status_code == 200
 
     # 3. Access /api/v1/auth/me with old session cookie -> 401
-    me_after_res = await async_client.get("/api/v1/auth/me", cookies=cookies)
+    me_after_res = await async_client.get("/api/v1/auth/me", headers=headers)
     assert me_after_res.status_code == 401
 
     # 4. Confirm Redis cache key is removed
@@ -115,7 +128,7 @@ async def test_expired_session(async_client: AsyncClient):
         )
 
     # Calling /api/v1/auth/me with expired session cookie
-    res = await async_client.get("/api/v1/auth/me", cookies={"session_token": raw_token})
+    res = await async_client.get("/api/v1/auth/me", headers={"Cookie": f"session_token={raw_token}"})
     assert res.status_code == 401
     assert "invalid or expired session" in res.text.lower()
 
@@ -136,7 +149,7 @@ async def test_csrf_missing_or_wrong_gives_403(async_client: AsyncClient):
     no_csrf_res = await async_client.post(
         "/api/v1/api-keys",
         json={"name": "test-key-no-csrf"},
-        cookies=cookies
+        headers=cookie_headers(cookies)
     )
     assert no_csrf_res.status_code == 403
     assert "CSRF token missing or mismatch" in no_csrf_res.text
@@ -145,8 +158,7 @@ async def test_csrf_missing_or_wrong_gives_403(async_client: AsyncClient):
     wrong_csrf_res = await async_client.post(
         "/api/v1/api-keys",
         json={"name": "test-key-wrong-csrf"},
-        cookies=cookies,
-        headers={"x-csrf-token": "wrong_invalid_csrf_token_value"}
+        headers=cookie_headers(cookies, {"x-csrf-token": "wrong_invalid_csrf_token_value"})
     )
     assert wrong_csrf_res.status_code == 403
     assert "CSRF token missing or mismatch" in wrong_csrf_res.text
@@ -155,8 +167,7 @@ async def test_csrf_missing_or_wrong_gives_403(async_client: AsyncClient):
     valid_csrf_res = await async_client.post(
         "/api/v1/api-keys",
         json={"name": "test-key-valid-csrf"},
-        cookies=cookies,
-        headers={"x-csrf-token": cookies["csrf_token"]}
+        headers=cookie_headers(cookies, {"x-csrf-token": cookies["csrf_token"]})
     )
     assert valid_csrf_res.status_code == 200
     assert valid_csrf_res.json()["name"] == "test-key-valid-csrf"
@@ -263,7 +274,6 @@ async def test_member_cannot_perform_owner_actions(async_client: AsyncClient):
     invite_res = await async_client.post(
         "/api/v1/orgs/invites",
         json={"email": member_email, "role": "Member"},
-        cookies=owner_cookies,
         headers=owner_headers
     )
     assert invite_res.status_code == 200
@@ -280,7 +290,6 @@ async def test_member_cannot_perform_owner_actions(async_client: AsyncClient):
 
     accept_res = await async_client.post(
         f"/api/v1/orgs/invites/{invite_token}/accept",
-        cookies=member_cookies,
         headers=member_headers
     )
     assert accept_res.status_code == 200
@@ -294,7 +303,6 @@ async def test_member_cannot_perform_owner_actions(async_client: AsyncClient):
     patch_res = await async_client.patch(
         "/api/v1/orgs/current",
         json={"name": "Hacked Org Name"},
-        cookies=member_cookies,
         headers=member_headers
     )
     assert patch_res.status_code == 403
@@ -304,7 +312,6 @@ async def test_member_cannot_perform_owner_actions(async_client: AsyncClient):
     inv_res = await async_client.post(
         "/api/v1/orgs/invites",
         json={"email": "hacker@example.com", "role": "Member"},
-        cookies=member_cookies,
         headers=member_headers
     )
     assert inv_res.status_code == 403
@@ -312,7 +319,6 @@ async def test_member_cannot_perform_owner_actions(async_client: AsyncClient):
     # 4c. Revoke invite
     rev_inv_res = await async_client.delete(
         f"/api/v1/orgs/invites/{invite_id}",
-        cookies=member_cookies,
         headers=member_headers
     )
     assert rev_inv_res.status_code == 403
@@ -321,7 +327,6 @@ async def test_member_cannot_perform_owner_actions(async_client: AsyncClient):
     key_res = await async_client.post(
         "/api/v1/api-keys",
         json={"name": "member-key"},
-        cookies=member_cookies,
         headers=member_headers
     )
     assert key_res.status_code == 403
@@ -346,7 +351,6 @@ async def test_tenant_resource_id_tampering_isolation(async_client: AsyncClient)
     key_b_res = await async_client.post(
         "/api/v1/api-keys",
         json={"name": "org-b-secret-key"},
-        cookies=cookies_b,
         headers=headers_b
     )
     assert key_b_res.status_code == 200
@@ -356,7 +360,6 @@ async def test_tenant_resource_id_tampering_isolation(async_client: AsyncClient)
     inv_b_res = await async_client.post(
         "/api/v1/orgs/invites",
         json={"email": f"guest_{uuid.uuid4().hex[:8]}@example.com", "role": "Member"},
-        cookies=cookies_b,
         headers=headers_b
     )
     assert inv_b_res.status_code == 200
@@ -365,7 +368,6 @@ async def test_tenant_resource_id_tampering_isolation(async_client: AsyncClient)
     # Org A attempts to delete Org B's API key -> 404
     tamper_key_res = await async_client.delete(
         f"/api/v1/api-keys/{key_b_id}",
-        cookies=cookies_a,
         headers=headers_a
     )
     assert tamper_key_res.status_code == 404
@@ -373,19 +375,18 @@ async def test_tenant_resource_id_tampering_isolation(async_client: AsyncClient)
     # Org A attempts to delete Org B's invitation -> 404
     tamper_inv_res = await async_client.delete(
         f"/api/v1/orgs/invites/{inv_b_id}",
-        cookies=cookies_a,
         headers=headers_a
     )
     assert tamper_inv_res.status_code == 404
 
     # Org A lists API keys -> must NOT include Org B's key
-    list_keys_res = await async_client.get("/api/v1/api-keys", cookies=cookies_a)
+    list_keys_res = await async_client.get("/api/v1/api-keys", headers=headers_a)
     assert list_keys_res.status_code == 200
     keys_a = [k["id"] for k in list_keys_res.json()["api_keys"]]
     assert key_b_id not in keys_a
 
     # Org A lists invitations -> must NOT include Org B's invite
-    list_inv_res = await async_client.get("/api/v1/orgs/invites", cookies=cookies_a)
+    list_inv_res = await async_client.get("/api/v1/orgs/invites", headers=headers_a)
     assert list_inv_res.status_code == 200
     invs_a = [i["id"] for i in list_inv_res.json()["invites"]]
     assert inv_b_id not in invs_a
@@ -410,7 +411,6 @@ async def test_wrong_email_invite_rejected(async_client: AsyncClient):
     await async_client.post(
         "/api/v1/orgs/invites",
         json={"email": target_email, "role": "Member"},
-        cookies=owner_cookies,
         headers=owner_headers
     )
     invite_token = email_service.mock_outbox[-1].token
@@ -421,7 +421,6 @@ async def test_wrong_email_invite_rejected(async_client: AsyncClient):
 
     bad_accept_res = await async_client.post(
         f"/api/v1/orgs/invites/{invite_token}/accept",
-        cookies=attacker_cookies,
         headers=attacker_headers
     )
     assert bad_accept_res.status_code == 400
@@ -448,8 +447,7 @@ async def test_wrong_email_invite_rejected(async_client: AsyncClient):
         )
     unver_accept = await async_client.post(
         f"/api/v1/orgs/invites/{invite_token}/accept",
-        cookies={"session_token": raw_token, "csrf_token": "csrf123"},
-        headers={"x-csrf-token": "csrf123"}
+        headers={"Cookie": f"session_token={raw_token}; csrf_token=csrf123", "x-csrf-token": "csrf123"}
     )
     assert unver_accept.status_code == 400
     assert "must be verified" in unver_accept.text.lower() or "user not found" in unver_accept.text.lower()
@@ -460,7 +458,6 @@ async def test_wrong_email_invite_rejected(async_client: AsyncClient):
 
     good_accept_res = await async_client.post(
         f"/api/v1/orgs/invites/{invite_token}/accept",
-        cookies=target_cookies,
         headers=target_headers
     )
     assert good_accept_res.status_code == 200
@@ -484,7 +481,6 @@ async def test_revoked_api_key_rejected_after_cache_purge(async_client: AsyncCli
     key_res = await async_client.post(
         "/api/v1/api-keys",
         json={"name": "telemetry-ingest-key"},
-        cookies=owner_cookies,
         headers=owner_headers
     )
     assert key_res.status_code == 200
@@ -510,7 +506,6 @@ async def test_revoked_api_key_rejected_after_cache_purge(async_client: AsyncCli
     # 3. Revoke API key
     revoke_res = await async_client.delete(
         f"/api/v1/api-keys/{key_id}",
-        cookies=owner_cookies,
         headers=owner_headers
     )
     assert revoke_res.status_code == 200
@@ -546,7 +541,7 @@ async def test_session_fixation_prevention(async_client: AsyncClient):
     res2 = await async_client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": pwd},
-        cookies={"session_token": token1}
+        headers={"Cookie": f"session_token={token1}"}
     )
     assert res2.status_code == 200
     token2 = res2.cookies.get("session_token")
@@ -604,7 +599,7 @@ async def test_password_reset_token_single_use(async_client: AsyncClient):
     assert "Invalid, expired, or already used" in replay_res.text
 
     # 3. Old sessions must be invalidated
-    old_session_me = await async_client.get("/api/v1/auth/me", cookies=old_cookies)
+    old_session_me = await async_client.get("/api/v1/auth/me", headers=cookie_headers(old_cookies))
     assert old_session_me.status_code == 401
 
     # 4. Old password fails login
@@ -631,7 +626,7 @@ async def test_overview_series_endpoint(async_client: AsyncClient):
     """
     email = f"series_{uuid.uuid4().hex[:8]}@example.com"
     await register_and_verify_user(async_client, email)
-    cookies, _, login_data = await login_user(async_client, email)
+    cookies, headers, login_data = await login_user(async_client, email)
     org_id = login_data["org_id"]
 
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
@@ -654,7 +649,7 @@ async def test_overview_series_endpoint(async_client: AsyncClient):
 
     res = await async_client.get(
         "/api/v1/overview/series?time_range=1h&step_seconds=60",
-        cookies=cookies
+        headers=headers
     )
     assert res.status_code == 200
     data = res.json()
