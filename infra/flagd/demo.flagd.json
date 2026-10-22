@@ -3,7 +3,7 @@
   "flags": {
     "productCatalogFailure": {
       "state": "ENABLED",
-      "description": "Fail product catalog service on a specific product",
+      "description": "Fail product catalog service",
       "defaultVariant": "off",
       "variants": {
         "off": false,
@@ -12,7 +12,7 @@
     },
     "productCatalogLockContention": {
       "state": "ENABLED",
-      "description": "Trigger lock contention on the product catalog database",
+      "description": "Trigger lock contention",
       "defaultVariant": "off",
       "variants": {
         "off": false,

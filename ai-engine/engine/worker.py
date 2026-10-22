@@ -10,6 +10,7 @@ import asyncpg
 
 from engine.rollup import recompute_window
 from engine.anomaly import MedianMADAnomalyDetector
+from engine.rca import RCAEngine
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ai_engine_worker")
@@ -138,6 +139,16 @@ async def evaluate_anomalies_task(ctx):
                         await conn.execute("SELECT set_config('app.current_org_id', $1, true);", org_id)
                         confirmed = await detector.evaluate_org(conn, org_id, target_bucket)
                         total_confirmed += len(confirmed)
+                        if confirmed:
+                            rca_engine = RCAEngine(ch_client)
+                            diagnosis = await rca_engine.analyze_anomalies(
+                                conn, ch_client, org_id, confirmed, target_bucket
+                            )
+                            if diagnosis:
+                                logger.info(
+                                    f"RCA completed for org {org_id}: Root cause '{diagnosis.root_cause_service}' "
+                                    f"(confidence {diagnosis.confidence:.2f}, {diagnosis.confidence_label})"
+                                )
             except Exception as e:
                 logger.error(f"Failed anomaly evaluation for org {org_id}: {e}", exc_info=True)
 

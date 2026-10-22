@@ -397,7 +397,8 @@ def upgrade() -> None:
         FROM organization_members m
         JOIN organizations o ON o.id = m.org_id
         WHERE m.user_id = p_user_id
-          AND o.is_active = true;
+          AND o.is_active = true
+        ORDER BY m.joined_at DESC;
     END;
     $$ LANGUAGE plpgsql;
 

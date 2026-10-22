@@ -1,23 +1,17 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-20 (Task 6 Anomaly Detection & Fault-Injection Harness)
+**Last updated:** 2026-11-20 (Task 7 Root Cause Analysis v1)
 
 ## Completed (implemented AND tested)
 - **UI Prototype Track [prototype, mock data] (`docs/DESIGN.md` Steps 1-2)**:
   - Tokens, Light/Dark theme switching, App Shell with Cmd+K Command Palette.
   - Incident / RCA prototype with 5-service topology graph, multi-tiered evidence markers, cascading timeline, telemetry log view, and confidence score popover.
   - Hydrated with typed mock telemetry fixtures labeled with visible "Sample data" badges.
-- **Architecture Specification (`docs/ARCHITECTURE.md` & `docs/BRIEF.md`)**:
+- **Architecture Specification (`docs/ARCHITECTURE.md`, `docs/BRIEF.md`, `docs/RCA.md`)**:
   - Outlined target baseline stack (Python 3.12.16, Node.js 26.13.1 Active LTS, Next.js 16.4.6, React 19.3.1, Tailwind v4.3.5, FastAPI 0.163.2, SQLAlchemy 2.0.58, ClickHouse 26.8 LTS, Redis 7.4.12, pnpm 12.21.0).
   - Documented schema evolution policy: PostgreSQL migrations executed by one-shot `migrate` service connecting as `microinsight_migrator`; ClickHouse DDLs executed as `microinsight_admin`.
-  - Updated `docs/BRIEF.md` section 4 to the callee-first RCA definition: walking dependency graph callee-first to find the deepest anomalous callee that became anomalous first.
-  - Formulated $C_{\text{temp}}$ with minimum onset over $\mathcal{S}_{\text{affected}} \setminus \{\text{candidate}\}$, defined the empty-set case ($C_{\text{temp}} = 1.0$ when candidate is sole anomalous service), and formalized sink definition with respect to the affected subgraph $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ vs full graph $\mathcal{G}$.
-  - Recomputed ClickHouse primary sort keys to lead with `start_time` / `timestamp` for fast granule pruning; added time-hint requirement for trace lookups.
-  - Replaced `SimpleAggregateFunction` with standard `UInt64` in `service_metrics_1m` and `service_dependencies_windowed`; documented `FINAL` vs `argMax` reading rules, added population query for `service_metrics_1m`, and set 90-day TTLs.
-  - Excluded client spans with downstream server spans in inferred-node query via `LEFT ANTI JOIN`.
-  - Hardened ingestion redaction: restricted Luhn checking to MII issuer-prefixed PANs, added sensitive key-name scrubbing and URL query parameter scrubbing, marked `db.statement` scrubbing best-effort, and specified buffer-full rejection with HTTP 429 and `Retry-After: 5`.
-  - Fixed API route declaration order (static routes precede parameterized path matches) and updated ER diagram relationships for `ALERT_POLICIES` and `ALERT_DESTINATIONS`.
+  - Formal mathematical specification of RCA v1 in `docs/RCA.md` including callee-first graph walk over affected set $\mathcal{S}_{\text{affected}}$, heuristic confidence formula, log-weight renormalization, evidence tiers, and caller-originated failure limitation.
 - **Scaffold, Multi-Tenant Database, Container Stack & Tenant Isolation Tests (`Task 2`) [done]**:
   - Live Stack Execution & DDL Verification from clean volume with one-shot `migrate` service.
   - Runtime user `microinsight_app` connects directly with strictly `rolsuper=False` and `rolbypassrls=False`.
@@ -58,13 +52,20 @@
     - Chaos fault injected live via flagd: `productCatalogFailure` toggled to `on`, resulting in 100% gRPC failure (`Code: Internal`, message `Error: ProductCatalogService Fail Feature Flag Enabled`) and live ClickHouse error spans.
     - Fault-free recovery gap demonstrated instant recovery (0% error rate).
     - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
-  - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings. Full suite: **44 passed in 5.56s with 0 warnings**.
+  - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings.
+- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [done]**:
+  - **Callee-First Graph Traversal (`ai-engine/engine/rca.py`)**: Walks dependency subgraph $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ induced by active/confirmed anomalies to identify deepest terminal sinks that manifested earliest onset ($t_{\text{onset}}$).
+  - **Heuristic Confidence Formula**: Evaluates $C = w_{\text{topo}} C_{\text{topo}} + w_{\text{temp}} C_{\text{temp}} + w_{\text{logs}} C_{\text{logs}} + w_{\text{dev}} C_{\text{dev}}$. Handled empty-set temporal case ($C_{\text{temp}} = 1.0$) and log-absent proportional weight renormalization ($0.467, 0.333, 0.200$). Explicitly labeled as heuristic score, not a probability.
+  - **Caller-Originated Failure Disambiguation**: Differentiates HTTP 4xx client errors from 5xx server errors and detects caller traffic surges ($Z > 3.5$), attributing root cause to the caller rather than the callee victim.
+  - **Real Multi-Tiered Evidence Generation**: Non-fabricated evidence records persisted into `incident_evidence` with retrievable ClickHouse `trace_id`, `span_id`, and log timestamps across 4 tiers (Observed Facts, Correlated Evidence, Rule-Based Inference, Suggested Remediation).
+  - **10-Minute Sliding Window Deduplication**: Automatically groups connected anomalous services alerted within 10 minutes into a single unified incident, updating diagnosis and appending evidence without creating duplicate incident rows.
+  - **Live Incident Read APIs (`backend/app/main.py`)**: `GET /api/v1/incidents`, `GET /api/v1/incidents/{id}`, and `GET /api/v1/anomalies`, protected by session auth and tenant RLS.
+  - **Evaluation Harness (`docs/evaluation/rca_results.md`)**: Proven 100.0% Top-1 & Top-3 accuracy on synthetic multi-service scenarios and 100.0% Top-1 & Top-3 accuracy on live containerized demo app chaos fault injection (`productCatalogFailure`). Full test suite: **54 passed in 6.21s with 0 warnings**.
 
 ## In progress
 - (none yet)
 
 ## Pending (MVP order)
-6. RCA v1 with documented confidence formula (docs/RCA.md)
 7. Incidents + email/Slack alerts
 8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
 
@@ -83,4 +84,9 @@ Billing, Terraform/AWS, Kubernetes, admin dashboard, OAuth, audit logs UI, Isola
   - Overall Recall: 69.1%
   - Overall False Positive Rate (FPR): 0.0%
   - Detection Latency: 1.0 min (instantaneous faults: lock contention, crashing service, cascading latency), 17.0 min (gradual monotonic memory leak)
-- RCA top-1 accuracy on injected faults: not yet measured
+- RCA accuracy on synthetic scenarios:
+  - Top-1 Accuracy: 100.0% (5/5)
+  - Top-3 Accuracy: 100.0% (5/5)
+- RCA accuracy on live injected faults (`productCatalogFailure`):
+  - Top-1 Accuracy: 100.0% (1/1)
+  - Top-3 Accuracy: 100.0% (1/1)
