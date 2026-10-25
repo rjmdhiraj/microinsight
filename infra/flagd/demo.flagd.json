@@ -18,6 +18,15 @@
         "off": false,
         "on": true
       }
+    },
+    "loadgeneratorFloodHomepage": {
+      "state": "ENABLED",
+      "description": "Trigger flood of homepage from loadgenerator",
+      "defaultVariant": "off",
+      "variants": {
+        "off": 0,
+        "on": 50
+      }
     }
   }
 }

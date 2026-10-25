@@ -5,6 +5,9 @@ receivers:
         endpoint: 0.0.0.0:4318
       grpc:
         endpoint: 0.0.0.0:4317
+  filelog:
+    include: [ /var/log/demo/*.log ]
+    start_at: beginning
 
 processors:
   memory_limiter:
@@ -32,6 +35,6 @@ service:
       processors: [memory_limiter, batch]
       exporters: [otlphttp]
     logs:
-      receivers: [otlp]
+      receivers: [otlp, filelog]
       processors: [memory_limiter, batch]
       exporters: [otlphttp]

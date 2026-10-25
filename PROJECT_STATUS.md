@@ -53,17 +53,10 @@
     - Fault-free recovery gap demonstrated instant recovery (0% error rate).
     - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
   - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings.
-- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [done]**:
-  - **Callee-First Graph Traversal (`ai-engine/engine/rca.py`)**: Walks dependency subgraph $\mathcal{G}[\mathcal{S}_{\text{affected}}]$ induced by active/confirmed anomalies to identify deepest terminal sinks that manifested earliest onset ($t_{\text{onset}}$).
-  - **Heuristic Confidence Formula**: Evaluates $C = w_{\text{topo}} C_{\text{topo}} + w_{\text{temp}} C_{\text{temp}} + w_{\text{logs}} C_{\text{logs}} + w_{\text{dev}} C_{\text{dev}}$. Handled empty-set temporal case ($C_{\text{temp}} = 1.0$) and log-absent proportional weight renormalization ($0.467, 0.333, 0.200$). Explicitly labeled as heuristic score, not a probability.
-  - **Caller-Originated Failure Disambiguation**: Differentiates HTTP 4xx client errors from 5xx server errors and detects caller traffic surges ($Z > 3.5$), attributing root cause to the caller rather than the callee victim.
-  - **Real Multi-Tiered Evidence Generation**: Non-fabricated evidence records persisted into `incident_evidence` with retrievable ClickHouse `trace_id`, `span_id`, and log timestamps across 4 tiers (Observed Facts, Correlated Evidence, Rule-Based Inference, Suggested Remediation).
-  - **10-Minute Sliding Window Deduplication**: Automatically groups connected anomalous services alerted within 10 minutes into a single unified incident, updating diagnosis and appending evidence without creating duplicate incident rows.
-  - **Live Incident Read APIs (`backend/app/main.py`)**: `GET /api/v1/incidents`, `GET /api/v1/incidents/{id}`, and `GET /api/v1/anomalies`, protected by session auth and tenant RLS.
-  - **Evaluation Harness (`docs/evaluation/rca_results.md`)**: Proven 100.0% Top-1 & Top-3 accuracy on synthetic multi-service scenarios and 100.0% Top-1 & Top-3 accuracy on live containerized demo app chaos fault injection (`productCatalogFailure`). Full test suite: **54 passed in 6.21s with 0 warnings**.
-
 ## In progress
-- (none yet)
+- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [partially complete, follow-up verification pending]**:
+  - Callee-first graph traversal, heuristic confidence score ($C = \sum w_i C_i$), weight renormalization, and caller-originated surge handling implemented.
+  - Pending follow-up verification: confidence component reconciliation, conditional hypothesis text, incident status CHECK constraint (`open | acknowledged | resolved`), ClickHouse demo logs pipeline, multi-fault live cascade benchmark without gRPC probes, baselines ("highest error count", "earliest onset"), and abstention precision scoring.
 
 ## Pending (MVP order)
 7. Incidents + email/Slack alerts

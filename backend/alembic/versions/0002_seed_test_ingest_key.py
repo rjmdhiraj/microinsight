@@ -5,6 +5,7 @@ Revises: 0001
 Create Date: 2026-11-20 12:00:00.000000
 
 """
+import os
 from typing import Sequence, Union
 from alembic import op
 
@@ -16,6 +17,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Strictly do not seed test organizations or test keys in production
+    if os.getenv("ENVIRONMENT") == "production":
+        return
+
     # 1. Insert demo organization (global table, no RLS)
     op.execute("""
     INSERT INTO organizations (id, name, slug)

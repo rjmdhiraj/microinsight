@@ -438,7 +438,8 @@ class RCAEngine:
 
             # 2. C_temp: Temporal Precedence in 1-Minute Buckets
             peers = affected_set - {cand}
-            if not peers:
+            has_peers = len(peers) > 0
+            if not has_peers:
                 # Empty-Set Case: Candidate is the sole anomalous service
                 c_temp = 1.0
                 delta_b = 0
@@ -464,13 +465,12 @@ class RCAEngine:
             has_logs = log_metrics["total_logs"] > 0
 
             if not has_logs:
-                # Renormalize weights when logs are absent
+                # Renormalize weights when logs are absent (rounded to 4 decimals for exact reproduction)
                 w_logs = 0.0
                 c_logs = 0.0
-                sum_remaining = self.DEFAULT_W_TOPO + self.DEFAULT_W_TEMP + self.DEFAULT_W_DEV  # 0.75
-                w_topo = self.DEFAULT_W_TOPO / sum_remaining  # 0.4667
-                w_temp = self.DEFAULT_W_TEMP / sum_remaining  # 0.3333
-                w_dev = self.DEFAULT_W_DEV / sum_remaining    # 0.2000
+                w_topo = 0.4667
+                w_temp = 0.3333
+                w_dev = 0.2000
             else:
                 w_topo = self.DEFAULT_W_TOPO
                 w_temp = self.DEFAULT_W_TEMP
@@ -478,7 +478,12 @@ class RCAEngine:
                 w_dev = self.DEFAULT_W_DEV
                 c_logs = min(1.0, log_metrics["error_logs"] / max(1, log_metrics["error_spans"]))
 
-            # Compute Heuristic Confidence Score C
+            c_topo = round(c_topo, 4)
+            c_temp = round(c_temp, 4)
+            c_logs = round(c_logs, 4)
+            c_dev = round(c_dev, 4)
+
+            # Compute Heuristic Confidence Score C using exact stored weights
             c_raw = (w_topo * c_topo) + (w_temp * c_temp) + (w_logs * c_logs) + (w_dev * c_dev)
             c_score = round(min(1.0, max(0.0, c_raw)), 4)
 
@@ -502,7 +507,7 @@ class RCAEngine:
             # Build explainable reasoning chain
             explanation = self._build_candidate_explanation(
                 cand, c_score, conf_label, c_topo, c_temp, c_logs, c_dev,
-                has_logs, deg_out_aff, is_term, delta_b, is_caller_orig
+                has_logs, deg_out_aff, is_term, has_peers, delta_b, is_caller_orig
             )
 
             weights_used = {
@@ -612,6 +617,7 @@ class RCAEngine:
         has_logs: bool,
         deg_out_aff: int,
         is_term: bool,
+        has_peers: bool,
         delta_b: int,
         is_caller_orig: bool,
     ) -> str:
@@ -640,17 +646,21 @@ class RCAEngine:
             )
 
         # Temporal precedence explanation
-        if delta_b < 0:
+        if not has_peers:
+            reasons.append(
+                f"Candidate '{service_name}' is the sole anomalous service detected in this incident (C_temp = {c_temp:.2f})."
+            )
+        elif delta_b < 0:
             reasons.append(f"Manifested anomalies {abs(delta_b)} minute(s) before peer services (C_temp = {c_temp:.2f}).")
         elif delta_b == 0:
-            reasons.append(f"Anomalies appeared simultaneously with peer services within the same minute (C_temp = {c_temp:.2f}).")
+            reasons.append(f"Anomalies appeared simultaneously across peer services within the same 1-minute bucket (C_temp = {c_temp:.2f}).")
         else:
-            reasons.append(f"Anomalies lagged {delta_b} minute(s) behind upstream symptoms (C_temp = {c_temp:.2f}).")
+            reasons.append(f"Anomalies lagged {delta_b} minute(s) behind peer services (C_temp = {c_temp:.2f}).")
 
         # Log correlation explanation
         if not has_logs:
             reasons.append(
-                "No logs emitted by this service during the window; weights automatically renormalized across topology, timing, and severity."
+                "Telemetry logs absent for this service; confidence weights renormalized across topology, timing, and severity."
             )
         else:
             reasons.append(f"Correlated error log to span ratio evaluated at C_logs = {c_logs:.2f}.")
@@ -920,7 +930,7 @@ class RCAEngine:
         """
         window_10m = target_bucket - timedelta(minutes=10)
 
-        # Search for active incident for this org within 10 minutes
+        # Search for open incident for this org within 10 minutes
         existing_rows = await conn.fetch(
             """
             SELECT i.id, i.started_at, i.status, i.confidence_score, i.title,
@@ -928,7 +938,7 @@ class RCAEngine:
             FROM incidents i
             LEFT JOIN incident_anomalies ia ON ia.incident_id = i.id
             WHERE i.org_id = $1
-              AND i.status IN ('open', 'active')
+              AND i.status IN ('open', 'acknowledged')
               AND i.updated_at >= $2
             GROUP BY i.id;
             """,
@@ -954,6 +964,14 @@ class RCAEngine:
         now_utc = datetime.now(timezone.utc)
         severity = "critical" if len(diagnosis.affected_services) > 1 or diagnosis.confidence >= 0.65 else "medium"
 
+        top_cand = diagnosis.ranked_candidates[0] if diagnosis.ranked_candidates else None
+        inferred_payload = json.dumps({
+            "explanation": diagnosis.hypothesis,
+            "confidence_breakdown": top_cand.confidence_breakdown if top_cand else {},
+            "weights": top_cand.weights_used if top_cand else {},
+            "confidence": diagnosis.confidence,
+        })
+
         if matched_incident_id:
             # Update existing incident
             await conn.execute(
@@ -971,14 +989,14 @@ class RCAEngine:
                 diagnosis.confidence,
                 diagnosis.summary,
                 diagnosis.hypothesis,
-                diagnosis.hypothesis,
+                inferred_payload,
                 json.dumps(diagnosis.recommendations),
                 severity,
                 now_utc,
                 matched_incident_id,
             )
             incident_id = matched_incident_id
-            logger.info(f"Grouped anomalies into existing active incident {incident_id} (10m window)")
+            logger.info(f"Grouped anomalies into existing open incident {incident_id} (10m window)")
         else:
             # Create new incident
             title = f"High error rate / latency on {diagnosis.root_cause_service}"
@@ -994,8 +1012,8 @@ class RCAEngine:
                     confidence_score, summary, hypothesis, inferred_hypothesis,
                     recommendations, started_at, created_at, updated_at
                 ) VALUES (
-                    gen_random_uuid(), $1, $2, $2, $3, 'active', $4,
-                    $5, $6, $7, $7, $8, $9, $10, $10
+                    gen_random_uuid(), $1, $2, $2, $3, 'open', $4,
+                    $5, $6, $7, $8, $9, $10, $11, $11
                 ) RETURNING id;
                 """,
                 org_id,
@@ -1005,6 +1023,7 @@ class RCAEngine:
                 diagnosis.confidence,
                 diagnosis.summary,
                 diagnosis.hypothesis,
+                inferred_payload,
                 json.dumps(diagnosis.recommendations),
                 target_bucket,
                 now_utc,

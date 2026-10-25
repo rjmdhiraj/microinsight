@@ -347,13 +347,11 @@ async def list_incidents(
         if root_name not in aff:
             aff = [root_name] + aff
 
-        status_val = IncidentStatus.active
+        status_val = IncidentStatus.open
         if r["status"] == "acknowledged":
             status_val = IncidentStatus.acknowledged
         elif r["status"] == "resolved":
             status_val = IncidentStatus.resolved
-        elif r["status"] == "reopened":
-            status_val = IncidentStatus.reopened
 
         sev_val = IncidentSeverity.critical if r["severity"] in ("critical", "P1") else (
             IncidentSeverity.major if r["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
@@ -535,22 +533,29 @@ async def get_incident_detail(
     root_name = inc["root_service_name"] or "unknown"
     affected_services = sorted(list(affected_services_set | {root_name}))
 
-    status_val = IncidentStatus.active
+    status_val = IncidentStatus.open
     if inc["status"] == "acknowledged":
         status_val = IncidentStatus.acknowledged
     elif inc["status"] == "resolved":
         status_val = IncidentStatus.resolved
-    elif inc["status"] == "reopened":
-        status_val = IncidentStatus.reopened
 
     sev_val = IncidentSeverity.critical if inc["severity"] in ("critical", "P1") else (
         IncidentSeverity.major if inc["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
     )
 
+    breakdown = {"c_score": conf}
+    if inc["inferred_hypothesis"]:
+        try:
+            parsed = json.loads(inc["inferred_hypothesis"])
+            if isinstance(parsed, dict) and "confidence_breakdown" in parsed:
+                breakdown = parsed["confidence_breakdown"]
+        except (json.JSONDecodeError, TypeError):
+            pass
+
     hypothesis_obj = IncidentHypothesis(
         candidate_service=root_name,
         confidence=conf,
-        confidence_breakdown={"c_score": conf},
+        confidence_breakdown=breakdown,
         explanation=inc["hypothesis"] or inc["summary"] or "Deterministic callee-first root cause analysis",
         is_conclusive=(conf >= 0.40),
     )

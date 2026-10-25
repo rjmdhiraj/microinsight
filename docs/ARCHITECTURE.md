@@ -793,7 +793,9 @@ $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \
 
 ### Caller-to-Callee Propagation Limitation
 - **Limitation**: If an issue originates in a **Caller** (bad client deployment sending malformed requests, retry storm overwhelming downstream services), the engine's callee-first traversal may suspect the downstream callee.
-- **Mitigation**: The engine inspects the ratio of HTTP 4xx vs 5xx errors and caller request volume spikes; if errors are client-originated, confidence drops below 0.40, yielding *"Further investigation required"*.
+- **Mitigation & Disambiguation**: The engine inspects the ratio of HTTP 4xx vs 5xx errors on directed edges and evaluates caller request volume spikes ($M_{i,\text{caller}} > 3.5$). The mitigation operates as a synchronized two-part mechanism:
+  1. **Callee Confidence Capping**: If $> 50\%$ of callee errors are client errors (`HTTP 4xx` or gRPC `InvalidArgument` / `NotFound`) or if the callee is experiencing queue/latency saturation caused by an upstream volume flood, the downstream callee candidate's confidence is capped below $0.40$, yielding *"Further investigation required"*.
+  2. **Caller Root Cause Elevation**: The upstream surging caller is evaluated as a root cause candidate with $C_{\text{topo}} = 1.0$ (origin of the traffic surge), attributing the incident to the caller rather than the victim callee.
 
 ---
 
@@ -976,5 +978,5 @@ MicroInsight/
 | **High-Cardinality Attribute Explosion** | Memory exhaustion or disk bloat from untrusted span attributes. | Gateway enforces strict attribute limits: max 32 attributes per item, max 512 bytes per value. Drops nested JSON objects. |
 | **Cascading Incident Storms** | A single database outage triggers dozens of simultaneous incidents across callers. | Incident grouping engine correlates anomalies sharing connected edges in the dependency graph into a single Incident. |
 | **Cold-Start Outlier Poisoning** | Insufficient metric history producing high false positive rates. | Minimum threshold of 180 sample buckets ($3\text{ hours}$) and per-metric volume/magnitude gates before statistical baseline activates. Static rule fallback applies during warmup. |
-| **Caller-Originated Failure Misclassification** | Callee blamed for caller-initiated errors (malformed requests, retry storm). | Documented limitation: Engine inspects HTTP 4xx vs 5xx ratios and caller request volume spikes; drops confidence below 0.40 (*"Further investigation required"*). |
+| **Caller-Originated Failure Misclassification** | Callee blamed for caller-initiated errors (malformed requests, retry storm). | Documented limitation & mitigation: Engine inspects HTTP 4xx vs 5xx ratios and caller request volume spikes ($Z > 3.5$); caps callee confidence below 0.40 (*"Further investigation required"*) and elevates the upstream flooding caller as the incident root cause candidate. |
 | **Tenant Data Leakage** | Compromised user or SQL injection exposing cross-tenant telemetry. | Three-tier isolation: Server-side gateway stamping, mandatory parameterized query service (no raw SQL), and PostgreSQL `FORCE ROW LEVEL SECURITY`. |

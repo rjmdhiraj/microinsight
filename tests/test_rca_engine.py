@@ -817,7 +817,7 @@ async def test_rca_incidents_api_endpoints_org_scoped(async_client, pg_app_conn)
         """
         INSERT INTO incidents (
             id, org_id, title, status, severity, confidence_score, summary, started_at
-        ) VALUES ($1, $2, 'Payment Gateway Timeout', 'active', 'critical', 0.85, 'Timeout on payment gateway', $3);
+        ) VALUES ($1, $2, 'Payment Gateway Timeout', 'open', 'critical', 0.85, 'Timeout on payment gateway', $3);
         """,
         inc_a_id, uuid.UUID(org_a_id), now
     )
@@ -848,3 +848,41 @@ async def test_rca_incidents_api_endpoints_org_scoped(async_client, pg_app_conn)
         headers={"Cookie": f"session_token={token_b}"}
     )
     assert tamper_res.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_incident_status_check_constraint_enforced(pg_app_conn: asyncpg.Connection):
+    """
+    Verifies that PostgreSQL CHECK constraint strictly permits only 'open', 'acknowledged', 'resolved'
+    and rejects invalid or legacy statuses ('active', 'reopened', 'pending').
+    """
+    org_id = uuid.uuid4()
+    await pg_app_conn.execute(
+        "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, $2, $3, true);",
+        org_id, f"org_{uuid.uuid4().hex[:6]}", f"slug_{uuid.uuid4().hex[:6]}"
+    )
+    await pg_app_conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org_id))
+    now = datetime.now(timezone.utc)
+
+    # Valid statuses succeed
+    for valid_status in ["open", "acknowledged", "resolved"]:
+        inc_id = uuid.uuid4()
+        await pg_app_conn.execute(
+            """
+            INSERT INTO incidents (id, org_id, title, status, severity, started_at)
+            VALUES ($1, $2, $3, $4, 'medium', $5);
+            """,
+            inc_id, org_id, f"Test {valid_status}", valid_status, now
+        )
+
+    # Invalid / legacy statuses are strictly rejected by CHECK constraint
+    for invalid_status in ["active", "reopened", "pending", "closed", "unknown"]:
+        with pytest.raises(asyncpg.exceptions.CheckViolationError):
+            await pg_app_conn.execute(
+                """
+                INSERT INTO incidents (id, org_id, title, status, severity, started_at)
+                VALUES ($1, $2, $3, $4, 'medium', $5);
+                """,
+                uuid.uuid4(), org_id, f"Test {invalid_status}", invalid_status, now
+            )
+

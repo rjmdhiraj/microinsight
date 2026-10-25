@@ -11,10 +11,9 @@ class IncidentSeverity(str, Enum):
 
 
 class IncidentStatus(str, Enum):
-    active = "active"
+    open = "open"
     acknowledged = "acknowledged"
     resolved = "resolved"
-    reopened = "reopened"
 
 
 class EvidenceType(str, Enum):
@@ -66,7 +65,7 @@ class IncidentHypothesis(BaseModel):
 class IncidentItem(BaseModel):
     id: str = Field(..., description="Unique incident identifier")
     title: str = Field(..., description="Incident title summarizing issue")
-    status: IncidentStatus = Field(default=IncidentStatus.active, description="Current incident workflow state")
+    status: IncidentStatus = Field(default=IncidentStatus.open, description="Current incident workflow state")
     severity: IncidentSeverity = Field(..., description="Incident severity level")
     root_cause_service: str = Field(..., description="Identified candidate root cause service")
     confidence: float = Field(..., ge=0.0, le=1.0, description="Heuristic RCA confidence score")

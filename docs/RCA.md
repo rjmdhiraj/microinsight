@@ -127,12 +127,15 @@ $$C_{\text{dev}} = \min\left(1.0, \max\left(0.0, \frac{|M_i| - 3.5}{6.5}\right)\
 In standard callee-first traversal, if an upstream caller deploys bad code that passes invalid arguments or enters an aggressive retry loop, downstream callee services may experience elevated error rates or resource saturation. A naive callee-first algorithm would blame the callee rather than the caller.
 
 ### 7.2 Detection & Mitigation Rules
+The engine executes a synchronized two-part mitigation and disambiguation mechanism:
 1. **HTTP 4xx vs. 5xx Disambiguation**:
    - The engine inspects the status codes returned by the callee on the directed edge $(S_{\text{caller}} \to S_{\text{callee}})$.
    - If $> 50\%$ of callee errors are client errors (`HTTP 400 Bad Request`, `401 Unauthorized`, `404 Not Found`, or gRPC `InvalidArgument` / `NotFound`), the failure is classified as **caller-originated**.
-   - Action: Blame the caller or cap candidate callee confidence below $0.40$, yielding *"Further investigation required"*.
+   - Action: The callee's confidence score is capped below $0.40$, yielding *"Further investigation required"*, and the upstream caller is evaluated as the candidate root cause of the error storm.
 2. **Caller Traffic Surge (Retry Storm / Flood)**:
-   - If the caller's throughput modified Z-score is elevated ($M_{i,\text{caller}} > 3.5$) while the callee experiences latency or queue exhaustion without internal error logs, the root cause is attributed to the caller's request surge.
+   - If the caller's throughput modified Z-score is elevated ($M_{i,\text{caller}} > 3.5$) while the callee experiences latency or queue exhaustion without internal error logs:
+     1. **Callee Confidence Capping**: The downstream callee candidate's confidence is capped below $0.40$, yielding *"Further investigation required"*.
+     2. **Caller Root Cause Elevation**: The upstream surging caller is evaluated as a root cause candidate with $C_{\text{topo}} = 1.0$ (origin of the traffic surge), attributing the incident to the caller rather than the victim callee.
 
 ---
 
