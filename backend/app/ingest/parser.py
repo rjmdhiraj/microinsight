@@ -174,10 +174,22 @@ def parse_otlp_logs(data: bytes, org_id: str) -> List[Dict[str, Any]]:
                 raw_attrs["org_id"] = org_id
                 cleaned_attrs = redact_and_truncate_attributes(raw_attrs)
 
+                # Fallback service_name from filelog attribute (e.g. productcatalogservice.log)
+                effective_service = service_name
+                if effective_service == "unknown-service":
+                    fname = (
+                        raw_attrs.get("log.file.name")
+                        or res_attrs.get("log.file.name")
+                        or raw_attrs.get("file.name")
+                        or res_attrs.get("file.name")
+                    )
+                    if fname and str(fname).endswith(".log"):
+                        effective_service = str(fname)[:-4]
+
                 row = {
                     "org_id": org_id,
                     "timestamp": timestamp_str,
-                    "service_name": service_name,
+                    "service_name": effective_service,
                     "severity_number": severity_number,
                     "observed_timestamp": obs_timestamp_str,
                     "trace_id": trace_id,

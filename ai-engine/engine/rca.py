@@ -52,6 +52,7 @@ class RCACandidate:
     is_terminal_sink: bool
     onset_bucket: datetime
     modified_z_score: float
+    is_external_traffic_surge: bool = False
     evidence: List[EvidenceRecord] = field(default_factory=list)
 
 
@@ -132,7 +133,7 @@ class RCAEngine:
         window_end = target_bucket + timedelta(minutes=5)
 
         # 1. Build affected set and topological graph
-        affected_set, onsets, z_scores, anomaly_ids, service_ids, full_graph, affected_graph = (
+        affected_set, onsets, z_scores, anomaly_ids, service_ids, full_graph, affected_graph, throughput_surges = (
             await self._build_affected_graph(conn, ch_client, org_id, confirmed_anomalies, window_start, window_end)
         )
 
@@ -141,7 +142,7 @@ class RCAEngine:
 
         # 2. Check for caller-originated failure patterns
         caller_originated_flags = await self._detect_caller_originated_failures(
-            ch_client, org_id, affected_set, full_graph, window_start, window_end, z_scores
+            ch_client, org_id, affected_set, full_graph, window_start, window_end, z_scores, throughput_surges
         )
 
         # 3. Evaluate each candidate in the affected set
@@ -157,6 +158,7 @@ class RCAEngine:
             caller_originated_flags,
             window_start,
             window_end,
+            throughput_surges,
         )
 
         if not ranked_candidates:
@@ -173,6 +175,9 @@ class RCAEngine:
         summary = self._generate_summary(top_candidate, affected_set)
         hypothesis = top_candidate.explanation
         recommendations = self._generate_recommendations(top_candidate, ch_client, org_id, window_start, window_end)
+
+        if top_candidate.is_external_traffic_surge:
+            summary = f"External traffic surge detected on '{top_candidate.service_name}'. Ingress point experienced request surge with no upstream callers."
 
         diagnosis = RCADiagnosis(
             org_id=org_id,
@@ -215,6 +220,7 @@ class RCAEngine:
         Dict[str, str],
         Dict[str, Set[str]],
         Dict[str, Set[str]],
+        Dict[str, bool],
     ]:
         """
         Extracts active/confirmed anomalies and dependency edges to build:
@@ -223,6 +229,7 @@ class RCAEngine:
         - z_scores: Max absolute modified Z-score per service
         - full_graph: Full directed adjacency caller -> callees
         - affected_graph: Induced subgraph G[S_affected]
+        - throughput_surges: Services manifesting request throughput spikes
         """
         # Fetch active or confirmed anomalies from PostgreSQL within window
         rows = await conn.fetch(
@@ -246,6 +253,7 @@ class RCAEngine:
         z_scores: Dict[str, float] = {}
         anomaly_ids: Dict[str, List[str]] = {}
         service_ids: Dict[str, str] = {}
+        throughput_surges: Dict[str, bool] = {}
 
         for r in rows:
             sname = r["service_name"]
@@ -263,6 +271,9 @@ class RCAEngine:
             if sname not in z_scores or z > z_scores[sname]:
                 z_scores[sname] = z
 
+            if r["metric_name"] in ("throughput_rps", "throughput") and z > 3.5:
+                throughput_surges[sname] = True
+
         # Include anchor anomalies passed directly
         for a in anchor_anomalies:
             sname = getattr(a, "service_name", None)
@@ -279,6 +290,9 @@ class RCAEngine:
                 z = abs(float(getattr(a, "modified_z_score", 3.5)))
                 if sname not in z_scores or z > z_scores[sname]:
                     z_scores[sname] = z
+                mname = getattr(a, "metric_name", "")
+                if mname in ("throughput_rps", "throughput") and z > 3.5:
+                    throughput_surges[sname] = True
 
         # Fetch dependency edges from ClickHouse
         dep_query = """
@@ -334,7 +348,7 @@ class RCAEngine:
             outgoing = full_graph.get(node, set())
             affected_graph[node] = {c for c in outgoing if c in affected_set}
 
-        return affected_set, onsets, z_scores, anomaly_ids, service_ids, full_graph, affected_graph
+        return affected_set, onsets, z_scores, anomaly_ids, service_ids, full_graph, affected_graph, throughput_surges
 
     async def _detect_caller_originated_failures(
         self,
@@ -345,6 +359,7 @@ class RCAEngine:
         window_start: datetime,
         window_end: datetime,
         z_scores: Dict[str, float],
+        throughput_surges: Optional[Dict[str, bool]] = None,
     ) -> Dict[str, bool]:
         """
         Checks for caller-originated failures across affected services:
@@ -390,14 +405,19 @@ class RCAEngine:
                 flags[sname] = True
                 logger.info(f"Caller-originated failure detected on {sname}: {c_4xx}/{c_tot} errors are HTTP 4xx")
 
-        # Check caller request volume surges
+        # Check caller request volume surges (only when caller manifested a request throughput surge)
         for caller, callees in full_graph.items():
-            if caller in affected_set and z_scores.get(caller, 0) > 3.5:
-                # If caller surged, downstream callees may be victims of flood
+            is_surge = (
+                throughput_surges.get(caller, False)
+                if throughput_surges is not None
+                else (z_scores.get(caller, 0) > 3.5)
+            )
+            if caller in affected_set and is_surge:
+                # If caller surged throughput, downstream callees may be victims of flood
                 for callee in callees:
-                    if callee in affected_set and is_inferred_node(callee):
+                    if callee in affected_set:
                         flags[callee] = True
-                        logger.info(f"Caller flood detected: {caller} (Z={z_scores.get(caller)}) flooded {callee}")
+                        logger.info(f"Caller flood detected: {caller} surged throughput; flooded {callee}")
 
         return flags
 
@@ -414,6 +434,7 @@ class RCAEngine:
         caller_originated_flags: Dict[str, bool],
         window_start: datetime,
         window_end: datetime,
+        throughput_surges: Optional[Dict[str, bool]] = None,
     ) -> List[RCACandidate]:
         """
         Ranks each candidate in S_affected using the deterministic Heuristic Confidence Formula.
@@ -487,14 +508,24 @@ class RCAEngine:
             c_raw = (w_topo * c_topo) + (w_temp * c_temp) + (w_logs * c_logs) + (w_dev * c_dev)
             c_score = round(min(1.0, max(0.0, c_raw)), 4)
 
+            # Check for External Traffic Surge:
+            # If candidate shows its own throughput surge and has no upstream caller edges in full_graph:
+            has_no_upstream = not any(cand in callees for caller, callees in full_graph.items() if caller != cand)
+            is_surge = bool(throughput_surges and throughput_surges.get(cand, False))
+            is_external_surge = is_surge and has_no_upstream
+
             # Apply Caller-Originated Failure Mitigation
             is_caller_orig = caller_originated_flags.get(cand, False)
             if is_caller_orig:
                 # Cap confidence below 0.40 yielding "Further investigation required"
                 c_score = min(c_score, 0.25)
 
-            # Determine Confidence Classification Tier
-            if c_score >= self.CONFIDENCE_HIGH_THRESHOLD:
+            # Determine Confidence Classification Tier and apply External Traffic Surge capping (< 0.65)
+            if is_external_surge:
+                c_score = min(c_score, 0.60)
+                conf_label = "external traffic surge"
+                is_conclusive = True
+            elif c_score >= self.CONFIDENCE_HIGH_THRESHOLD:
                 conf_label = "High Confidence"
                 is_conclusive = True
             elif c_score >= self.CONFIDENCE_MODERATE_THRESHOLD:
@@ -507,7 +538,8 @@ class RCAEngine:
             # Build explainable reasoning chain
             explanation = self._build_candidate_explanation(
                 cand, c_score, conf_label, c_topo, c_temp, c_logs, c_dev,
-                has_logs, deg_out_aff, is_term, has_peers, delta_b, is_caller_orig
+                has_logs, deg_out_aff, is_term, has_peers, delta_b, is_caller_orig,
+                is_external_surge=is_external_surge,
             )
 
             weights_used = {
@@ -538,6 +570,7 @@ class RCAEngine:
                     is_terminal_sink=is_term,
                     onset_bucket=onsets[cand],
                     modified_z_score=m_i,
+                    is_external_traffic_surge=is_external_surge,
                 )
             )
 
@@ -620,6 +653,7 @@ class RCAEngine:
         has_peers: bool,
         delta_b: int,
         is_caller_orig: bool,
+        is_external_surge: bool = False,
     ) -> str:
         """Constructs a deterministic, explainable reasoning narrative."""
         reasons = []
@@ -630,6 +664,11 @@ class RCAEngine:
                 "Confidence capped below 0.40 yielding 'Further investigation required'."
             )
             return " ".join(reasons)
+
+        if is_external_surge:
+            reasons.append(
+                f"External traffic surge detected: entry service '{service_name}' experienced throughput surge with no upstream callers (confidence capped below 0.65)."
+            )
 
         # Topological isolation explanation
         if deg_out_aff == 0 and is_term:

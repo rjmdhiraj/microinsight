@@ -198,7 +198,7 @@ services:
         condition: service_healthy
 
   flagd:
-    image: ghcr.io/open-feature/flagd:latest
+    image: ghcr.io/open-feature/flagd@sha256:ff8a3331927805db001af431d27580a404e3dbcdcc1b94426984c46f7564d808
     container_name: microinsight-flagd
     restart: unless-stopped
     command: [ "start", "--uri", "file:/etc/flagd/demo.flagd.json", "--port", "8013" ]
@@ -208,7 +208,7 @@ services:
       - "127.0.0.1:8013:8013"
 
   demo-app:
-    image: ghcr.io/open-telemetry/demo:latest-productcatalogservice
+    image: ghcr.io/open-telemetry/demo@sha256:01744a4642c67ba6f51d353d3e2b7511bc720202c91996b8bee5a59caf268fc9
     container_name: microinsight-demo-app
     restart: unless-stopped
     entrypoint: [ "/bin/sh", "-c", "./productcatalogservice 2>&1 | tee -a /var/log/demo/productcatalogservice.log" ]
@@ -230,17 +230,24 @@ services:
         condition: service_started
 
   demo-frontend:
-    image: ghcr.io/open-telemetry/demo:latest-frontend
+    image: ghcr.io/open-telemetry/demo@sha256:f507fd16410775c7b84e97710ec9885ac10fa04d0a919d23c775e782dc7c7e16
     container_name: microinsight-demo-frontend
     restart: unless-stopped
     environment:
       PORT: "8080"
+      PRODUCT_CATALOG_ADDR: "demo-app:3550"
       PRODUCT_CATALOG_SERVICE_ADDR: "demo-app:3550"
+      CURRENCY_ADDR: "demo-app:3550"
       CURRENCY_SERVICE_ADDR: "demo-app:3550"
+      CART_ADDR: "demo-app:3550"
       CART_SERVICE_ADDR: "demo-app:3550"
+      RECOMMENDATION_ADDR: "demo-app:3550"
       RECOMMENDATION_SERVICE_ADDR: "demo-app:3550"
+      SHIPPING_ADDR: "demo-app:3550"
       SHIPPING_SERVICE_ADDR: "demo-app:3550"
+      CHECKOUT_ADDR: "demo-app:3550"
       CHECKOUT_SERVICE_ADDR: "demo-app:3550"
+      AD_ADDR: "demo-app:3550"
       AD_SERVICE_ADDR: "demo-app:3550"
       FLAGD_HOST: flagd
       FLAGD_PORT: "8013"
@@ -258,7 +265,7 @@ services:
         condition: service_started
 
   demo-loadgenerator:
-    image: ghcr.io/open-telemetry/demo:latest-loadgenerator
+    image: ghcr.io/open-telemetry/demo@sha256:04098562da75030eac3f5d6e00dac5fd14376e8e91978963ccdf9800f0e0fbb2
     container_name: microinsight-demo-loadgenerator
     restart: unless-stopped
     environment:
@@ -268,6 +275,7 @@ services:
       FLAGD_PORT: "8013"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_SERVICE_NAME: loadgenerator
       LOCUST_USERS: "5"
       LOCUST_SPAWN_RATE: "1"
       LOCUST_AUTOSTART: "true"

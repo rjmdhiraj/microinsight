@@ -886,3 +886,59 @@ async def test_incident_status_check_constraint_enforced(pg_app_conn: asyncpg.Co
                 uuid.uuid4(), org_id, f"Test {invalid_status}", invalid_status, now
             )
 
+
+def test_rca_external_traffic_surge_capped():
+    """
+    Test: When top candidate manifests a request throughput surge and has no upstream
+    caller edges in the dependency graph, the engine classifies it as an 'external traffic surge'
+    and caps confidence strictly below 0.65.
+    """
+    engine = RCAEngine()
+    now = datetime(2026, 11, 21, 10, 0, 0, tzinfo=timezone.utc)
+
+    # Ingress service 'frontend' calls 'productcatalogservice'; no service calls 'frontend' (in-degree == 0)
+    affected_set = {"frontend"}
+    onsets = {"frontend": now}
+    z_scores = {"frontend": 5.8}  # High throughput Z-score
+    service_ids = {"frontend": str(uuid.uuid4())}
+
+    full_graph = {
+        "frontend": {"productcatalogservice"},
+        "productcatalogservice": set(),
+    }
+    affected_graph = {"frontend": set()}
+    caller_originated_flags = {"frontend": False}
+
+    mock_ch = MockClickHouseClient(
+        log_counts={"frontend": (100, 0)},
+        span_counts={"frontend": 50},
+    )
+
+    import asyncio
+    candidates = asyncio.run(
+        engine._rank_candidates(
+            mock_ch,
+            "00000000-0000-0000-0000-000000000001",
+            affected_set,
+            onsets,
+            z_scores,
+            service_ids,
+            full_graph,
+            affected_graph,
+            caller_originated_flags,
+            now - timedelta(minutes=15),
+            now + timedelta(minutes=5),
+            throughput_surges={"frontend": True},
+        )
+    )
+
+    assert len(candidates) == 1
+    top = candidates[0]
+    assert top.service_name == "frontend"
+    assert top.is_external_traffic_surge is True
+    assert top.confidence < 0.65
+    assert top.confidence <= 0.60
+    assert top.confidence_label == "external traffic surge"
+    assert "External traffic surge detected" in top.explanation
+
+

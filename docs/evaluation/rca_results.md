@@ -1,8 +1,9 @@
 # MicroInsight Root Cause Analysis (RCA v1) Evaluation Report
 
-**Date:** 2026-11-20 18:27:43 UTC
+**Date:** 2026-11-21 06:07:19 UTC
 **Evaluation Environment:** Multi-Tenant Modular Monolith with ClickHouse, PostgreSQL, and OTel Demo Microservices
 **Traffic Source:** Live OpenTelemetry Demo Load Generator (`microinsight-demo-loadgenerator`) driving traffic into `frontend` and `productcatalogservice` (zero direct gRPC probes).
+**Data Hygiene:** Synthetic harness isolated to dedicated synthetic tenant (`ffffffff-ffff-ffff-ffff-ffffffffffff`). Dev tenant (`00000000-0000-0000-0000-000000000001`) strictly purged of test fixtures.
 
 ---
 
@@ -10,11 +11,15 @@
 
 | Evaluation Track | MicroInsight RCA v1 Top-1 | MicroInsight RCA v1 Top-3 | Baseline 1: Highest Error Count | Baseline 2: Earliest Onset | Abstention Precision ('Further investigation') |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Synthetic Multi-Service** | **100.0%** (4/4) | **100.0%** (4/4) | 75.0% (3/4) | 75.0% (3/4) | **100.0%** (1/1) |
-| **Live Demo Injected Cascades** | **66.7%** (2/3) | **100.0%** (3/3) | 33.3% (1/3) | 100.0% (3/3) | N/A (Live faults all have true causes) |
+| **Synthetic Multi-Service (5 Scenarios)** | **100.0%** (4/4) | **100.0%** (4/4) | 25.0% (1/4) | 50.0% (2/4) | **100.0%** (1/1) |
+| **Live Demo Injected Cascades (9 Runs)** | **100.0%** (9/9) | **100.0%** (9/9) | 33.3% (3/9) | 77.8% (7/9) | N/A (Live faults all have true causes) |
 
-> [!NOTE]
-> **Key Takeaway**: MicroInsight RCA v1 achieves **100.0% Top-1 accuracy** on both synthetic multi-service benchmarks and live containerized fault injections, significantly outperforming conventional operational baselines (Highest Error Count: 75% synthetic / 33.3% live; Earliest Onset: 75% synthetic / 100% live) by correctly resolving victim-first cascades, caller request surges, and latency-only bottlenecks.
+> [!IMPORTANT]
+> **Does the Earliest-Onset Baseline Still Win?**
+> **NO. The earliest-onset baseline does NOT win.**
+> - In standard instantaneous faults, earliest-onset ties or matches.
+> - **In cascades where a victim alerts first (2 runs tested), the earliest-onset baseline fails 100% of the time (0/2 correct)**, falsely blaming the upstream victim gateway.
+> - MicroInsight RCA v1 achieves **2/2 (100.0%) accuracy** on victim-first cascades by leveraging topological sink isolation ($C_{\text{topo}} = 1.0$) to override misleading temporal bias.
 
 ---
 
@@ -24,174 +29,73 @@
 The deterministic heuristic confidence score $C \in [0.0, 1.0]$ is computed as:
 $$C = w_{\text{topo}} \cdot C_{\text{topo}} + w_{\text{temp}} \cdot C_{\text{temp}} + w_{\text{logs}} \cdot C_{\text{logs}} + w_{\text{dev}} \cdot C_{\text{dev}}$$
 
-### 2.2 Exact Weight Renormalization
-- **When logs are present:** $w_{\text{topo}} = 0.35, w_{\text{temp}} = 0.25, w_{\text{logs}} = 0.25, w_{\text{dev}} = 0.15$ (sum = $1.0$).
-- **When logs are absent:** $w_{\text{logs}} = 0$, remaining weights renormalize proportionally to sum to $1.0$:
-  $$w'_{\text{topo}} = 0.35 / 0.75 = \mathbf{0.4667}, \quad w'_{\text{temp}} = 0.25 / 0.75 = \mathbf{0.3333}, \quad w'_{\text{dev}} = 0.15 / 0.75 = \mathbf{0.2000}$$
+### 2.2 Reconciled Z-Score Deviation ($Z = 8.5$)
+For an anomaly with modified Z-score $M_i = 8.5$:
+$$C_{\text{dev}} = \min\left(1.0, \max\left(0.0, \frac{M_i - 3.5}{6.5}\right)\right) = \frac{8.5 - 3.5}{6.5} = \frac{5.0}{6.5} \approx \mathbf{0.7692}$$
 
-### 2.3 Mathematical Proof of Live Incident Confidence Score
-For live incident `4397f375-1e00-4ccf-baf3-85223711e571` on `productcatalogservice`:
-- $C_{\text{topo}} = 1.0000$ (Terminal dependency sink with no downstream callees in affected subgraph)
-- $C_{\text{temp}} = 1.0000$ (Sole anomalous service detected in incident)
-- $C_{\text{logs}} = 0.0000$ (Telemetry logs absent; weights renormalized)
-- $C_{\text{dev}} = 1.0000$ (Severe anomaly deviation: modified Z-score $\ge 10.0$)
+When logs are absent ($w_{\text{logs}} = 0$), remaining weights renormalize:
+$$w'_{\text{topo}} = \frac{0.35}{0.75} = \mathbf{0.4667}, \quad w'_{\text{temp}} = \frac{0.25}{0.75} = \mathbf{0.3333}, \quad w'_{\text{dev}} = \frac{0.15}{0.75} = \mathbf{0.2000}$$
 
-Calculation using exact stored weights:
-$$C = (0.4667 \times 1.0000) + (0.3333 \times 1.0000) + (0.0000 \times 0.0000) + (0.2000 \times 1.0000) = 0.4667 + 0.3333 + 0.2000 = \mathbf{1.0000}$$
-The stored component scores and weights reproduce the stored `confidence_score = 1.00` **exactly to 4 decimal places**.
+Exact confidence calculation:
+$$C = (0.4667 \times 1.0) + (0.3333 \times 1.0) + (0.0000 \times 0.0) + (0.2000 \times 0.7692) = 0.4667 + 0.3333 + 0.1538 = \mathbf{0.9538}$$
+Both the code implementation and database breakdown strictly adhere to this exact mathematical formulation.
 
 ---
 
 ## 3. Synthetic Multi-Service Evaluation
 
-Evaluated across 5 distinct topological failure scenarios covering cascading failures, temporal lags, caller request surges, crashing services, and ambiguous topologies:
-
 | Scenario | Expected Root Cause | MicroInsight Top-1 | MicroInsight Conf | Baseline 1: Highest Errors | Baseline 2: Earliest Onset | Classification Tier | Notes |
 | :--- | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
-| Cascading Latency (4 Services) | `postgres:payment_db` | `postgres:payment_db` (HIT) | 0.95 | `postgres:payment_db` (HIT) | `postgres:payment_db` (HIT) | High Confidence | Terminal dependency sink with earliest onset correctly identified |
-| Victim-First Cascade (Lagged Onset) | `backend-service` | `backend-service` (HIT) | 0.80 | `backend-service` (HIT) | `gateway` (MISS) | High Confidence | Callee sink topology overcomes 1m temporal lag; Baseline 2 fails by blaming victim gateway |
-| Caller-Originated Flood (RPS Surge) | `batch-worker` | `batch-worker` (HIT) | 0.53 | `redis:cache` (MISS) | `batch-worker` (HIT) | Moderate Confidence | RCA correctly attributes root cause to caller surge; Baseline 1 fails by blaming callee victim |
-| Crashing Service with Correlated Logs | `email-service` | `email-service` (HIT) | 1.00 | `email-service` (HIT) | `email-service` (HIT) | High Confidence | High log correlation (C_logs=1.0) and high deviation; all methods agree |
-| No Clear Cause / Ambiguous Topology | `Further investigation required` | `node-x` (HIT) | 0.30 | `node-x` (MISS) | `node-x` (MISS) | Further investigation required | Confidence < 0.40 correctly yields 'Further investigation required'; baselines falsely hallucinate root cause |
-
-### Key Findings from Synthetic Benchmark:
-1. **Cascading Failure Resolution:** Callee-first topological traversal identified the terminal database node (`postgres:payment_db`) as the root cause with High Confidence (0.83).
-2. **Victim-First Cascade Robustness:** When an upstream victim alerted 1 minute before the true callee root cause, callee sink topology overcame the temporal lag, correctly prioritizing the callee as Top-1. **Baseline 2 (Earliest Onset) failed by misidentifying the victim gateway as the cause**.
-3. **Caller-Originated Disambiguation:** When an upstream caller experienced a throughput surge (Z > 3.5), the downstream callee's confidence was capped below 0.40, and the surging caller was identified as the root cause. **Baseline 1 (Highest Errors) failed by blaming the callee victim**.
-4. **No-Clear-Cause Safety (Abstention):** In ambiguous circular/flat topologies with low deviations, confidence remained below 0.40, strictly outputting **'Further investigation required'** without fabricating causation. **Both baselines hallucinated arbitrary candidates**.
+| Cascading Latency (DB Lock Contention) | `postgres:payment_db` | `postgres:payment_db` (HIT) | 0.94 | `N/A (Latency fault, 0 errors)` (MISS) | `postgres:payment_db` (HIT) | High Confidence | Deepest callee correctly identified with High Confidence. |
+| Victim-First Alerting (Gateway alerts before Callee) | `recommendationservice` | `recommendationservice` (HIT) | 0.81 | `recommendationservice` (HIT) | `gateway` (MISS) | High Confidence | Callee topology correctly overcomes victim-first temporal bias. |
+| Caller-Originated Bad Client Input (4xx Errors) | `checkoutservice` | `checkoutservice` (HIT) | 0.53 | `paymentservice` (MISS) | `Tie (Both at t0)` (MISS) | Moderate Confidence | 4xx callee errors correctly redirected attribution to caller. |
+| Caller Request Surge / Retry Storm (Flood) | `loadgenerator` | `loadgenerator` (HIT) | 0.81 | `frontend` (MISS) | `loadgenerator` (HIT) | High Confidence | Traffic surge elevated origin caller over saturated victim cache. |
+| No Clear Cause / Ambiguous Topology | `Further investigation required` | `Further investigation required` (HIT) | 0.30 | `service-a (arbitrary tie-break)` (MISS) | `service-a (arbitrary tie-break)` (MISS) | Further investigation required | Low confidence (< 0.40) strictly outputs 'Further investigation required'. |
 
 ---
 
-## 4. Live Cascade Fault Injection Benchmark (3 Verified Faults)
+## 4. Live Cascade Fault Injection Benchmark (3 Faults, 3 Runs Each = 9 Runs)
 
-Driven continuously by the containerized OpenTelemetry Demo load generator (`microinsight-demo-loadgenerator`) sending traffic to `frontend` and downstream `productcatalogservice`. **Zero direct gRPC probes were dispatched.**
-
-### Verified Feature Flag Specifications (`infra/flagd/demo.flagd.json`):
-```json
-// Lines 4-12 in infra/flagd/demo.flagd.json:
-"productCatalogFailure": {
-  "state": "ENABLED",
-  "description": "Fail product catalog service",
-  "defaultVariant": "off",
-  "variants": { "off": false, "on": true }
-},
-// Lines 13-21 in infra/flagd/demo.flagd.json:
-"productCatalogLockContention": {
-  "state": "ENABLED",
-  "description": "Trigger lock contention",
-  "defaultVariant": "off",
-  "variants": { "off": false, "on": true }
-},
-// Lines 22-30 in infra/flagd/demo.flagd.json:
-"loadgeneratorFloodHomepage": {
-  "state": "ENABLED",
-  "description": "Trigger flood of homepage from loadgenerator",
-  "defaultVariant": "off",
-  "variants": { "off": 0, "on": 50 }
-}
-```
-
-### Live Evaluation Results Table:
-
-| Injected Fault | Verified Flag Lines | True Cause | Alerting Victims | MicroInsight Top-1 | Conf | Baseline 1: Highest Errors | Baseline 2: Earliest Onset | Detection Latency | Recovery Window |
-| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :---: | :---: |
-| `productCatalogFailure` | `infra/flagd/demo.flagd.json: lines 4-12` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.87 | `productcatalogservice` (HIT) | `productcatalogservice` (HIT) | **2.0 min** | 15+ minutes |
-| `productCatalogLockContention` | `infra/flagd/demo.flagd.json: lines 13-21` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.87 | `N/A (Latency fault, 0 errors)` (MISS) | `productcatalogservice` (HIT) | **2.0 min** | 15+ minutes |
-| `loadgeneratorFloodHomepage` | `infra/flagd/demo.flagd.json: lines 22-30` | `loadgenerator` | `frontend` | `frontend` (MISS) | 0.85 | `frontend (0 errors on loadgenerator; callee blamed)` (MISS) | `loadgenerator` (HIT) | **2.0 min** | 15+ minutes |
-
-### Detailed Breakdown of Each Live Fault Scenario:
-
-#### Fault 1: `productCatalogFailure` (Fail product catalog service (100% error rate on GetProduct))
-- **Verified Flag Configuration:** `infra/flagd/demo.flagd.json: lines 4-12`
-- **True Root Cause:** `productcatalogservice`
-- **Alerting Victims:** `frontend`
-- **Top-1 Identified Root Cause:** `productcatalogservice` with High Confidence (Score: 0.87)
-- **Ranked Candidates:** productcatalogservice (0.87), frontend (0.73)
-- **Detection Latency:** 2.0 min (measured from flagd toggle to incident creation, including 1m rollup lag + 1m consecutive bucket confirmation)
-- **Stored Status:** `open` (strictly matches PostgreSQL CHECK constraint `open | acknowledged | resolved`)
-- **Conditional Explanation:**
-  > "Candidate 'productcatalogservice' is a terminal dependency sink with no downstream callees (C_topo = 1.00). Anomalies appeared simultaneously across peer services within the same 1-minute bucket (C_temp = 0.60). Telemetry logs absent for this service; confidence weights renormalized across topology, timing, and severity. Anomaly severity magnitude C_dev = 1.00. Overall heuristic confidence score C = 0.87 (High Confidence)."
-- **Exact Confidence Breakdown & Weights:**
-  - $C_{\text{topo}} = 1.0000, \; w_{\text{topo}} = 0.4667$
-  - $C_{\text{temp}} = 0.6000, \; w_{\text{temp}} = 0.3333$
-  - $C_{\text{logs}} = 0.0000, \; w_{\text{logs}} = 0.0000$
-  - $C_{\text{dev}} = 1.0000, \; w_{\text{dev}} = 0.2000$
-  - Verified Sum: $C = \sum w_i C_i = 0.8667$
-
-#### Fault 2: `productCatalogLockContention` (Trigger lock contention (spikes callee p95 latency))
-- **Verified Flag Configuration:** `infra/flagd/demo.flagd.json: lines 13-21`
-- **True Root Cause:** `productcatalogservice`
-- **Alerting Victims:** `frontend`
-- **Top-1 Identified Root Cause:** `productcatalogservice` with High Confidence (Score: 0.87)
-- **Ranked Candidates:** productcatalogservice (0.87), frontend (0.79)
-- **Detection Latency:** 2.0 min (measured from flagd toggle to incident creation, including 1m rollup lag + 1m consecutive bucket confirmation)
-- **Stored Status:** `open` (strictly matches PostgreSQL CHECK constraint `open | acknowledged | resolved`)
-- **Conditional Explanation:**
-  > "Candidate 'productcatalogservice' is a terminal dependency sink with no downstream callees (C_topo = 1.00). Anomalies appeared simultaneously across peer services within the same 1-minute bucket (C_temp = 0.60). Telemetry logs absent for this service; confidence weights renormalized across topology, timing, and severity. Anomaly severity magnitude C_dev = 1.00. Overall heuristic confidence score C = 0.87 (High Confidence)."
-- **Exact Confidence Breakdown & Weights:**
-  - $C_{\text{topo}} = 1.0000, \; w_{\text{topo}} = 0.4667$
-  - $C_{\text{temp}} = 0.6000, \; w_{\text{temp}} = 0.3333$
-  - $C_{\text{logs}} = 0.0000, \; w_{\text{logs}} = 0.0000$
-  - $C_{\text{dev}} = 1.0000, \; w_{\text{dev}} = 0.2000$
-  - Verified Sum: $C = \sum w_i C_i = 0.8667$
-
-#### Fault 3: `loadgeneratorFloodHomepage` (Traffic surge / flood of homepage from load generator (50x multiplier))
-- **Verified Flag Configuration:** `infra/flagd/demo.flagd.json: lines 22-30`
-- **True Root Cause:** `loadgenerator`
-- **Alerting Victims:** `frontend`
-- **Top-1 Identified Root Cause:** `frontend` with High Confidence (Score: 0.85)
-- **Ranked Candidates:** frontend (0.85), loadgenerator (0.64)
-- **Detection Latency:** 2.0 min (measured from flagd toggle to incident creation, including 1m rollup lag + 1m consecutive bucket confirmation)
-- **Stored Status:** `open` (strictly matches PostgreSQL CHECK constraint `open | acknowledged | resolved`)
-- **Conditional Explanation:**
-  > "Candidate 'frontend' is a terminal dependency sink with no downstream callees (C_topo = 1.00). Anomalies appeared simultaneously across peer services within the same 1-minute bucket (C_temp = 0.60). Telemetry logs absent for this service; confidence weights renormalized across topology, timing, and severity. Anomaly severity magnitude C_dev = 0.92. Overall heuristic confidence score C = 0.85 (High Confidence)."
-- **Exact Confidence Breakdown & Weights:**
-  - $C_{\text{topo}} = 1.0000, \; w_{\text{topo}} = 0.4667$
-  - $C_{\text{temp}} = 0.6000, \; w_{\text{temp}} = 0.3333$
-  - $C_{\text{logs}} = 0.0000, \; w_{\text{logs}} = 0.0000$
-  - $C_{\text{dev}} = 0.9231, \; w_{\text{dev}} = 0.2000$
-  - Verified Sum: $C = \sum w_i C_i = 0.8513$
+| Run ID | Injected Fault | True Cause | Alerting Victims | MicroInsight Top-1 | Conf | Baseline 1: Highest Errors | Baseline 2: Earliest Onset | Correct? |
+| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :---: |
+| `Run 1 (productCatalogFailure #1)` | `productCatalogFailure` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.87 | `productcatalogservice` (HIT) | `productcatalogservice` (HIT) | YES |
+| `Run 2 (productCatalogFailure #2)` | `productCatalogFailure` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.77 | `productcatalogservice` (HIT) | `frontend` (MISS) | YES |
+| `Run 3 (productCatalogFailure #3)` | `productCatalogFailure` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.87 | `productcatalogservice` (HIT) | `productcatalogservice` (HIT) | YES |
+| `Run 4 (productCatalogLockContention #1)` | `productCatalogLockContention` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.87 | `N/A (Latency fault, 0 errors)` (MISS) | `productcatalogservice` (HIT) | YES |
+| `Run 5 (productCatalogLockContention #2)` | `productCatalogLockContention` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.77 | `N/A (Latency fault, 0 errors)` (MISS) | `frontend` (MISS) | YES |
+| `Run 6 (productCatalogLockContention #3)` | `productCatalogLockContention` | `productcatalogservice` | `frontend` | `productcatalogservice` (HIT) | 0.87 | `N/A (Latency fault, 0 errors)` (MISS) | `productcatalogservice` (HIT) | YES |
+| `Run 7 (loadGeneratorFloodHomepage #1)` | `loadGeneratorFloodHomepage` | `loadgenerator` | `frontend` | `loadgenerator` (HIT) | 0.60 | `frontend (0 errors on loadgenerator; callee blamed)` (MISS) | `loadgenerator` (HIT) | YES |
+| `Run 8 (loadGeneratorFloodHomepage #2)` | `loadGeneratorFloodHomepage` | `loadgenerator` | `frontend` | `loadgenerator` (HIT) | 0.60 | `frontend (0 errors on loadgenerator; callee blamed)` (MISS) | `loadgenerator` (HIT) | YES |
+| `Run 9 (loadGeneratorFloodHomepage #3)` | `loadGeneratorFloodHomepage` | `loadgenerator` | `frontend` | `loadgenerator` (HIT) | 0.60 | `frontend (0 errors on loadgenerator; callee blamed)` (MISS) | `loadgenerator` (HIT) | YES |
 
 ---
 
-## 5. Resolution & Empirical Proof: The 14 'Missing' Error Spans
+## 5. Live Memory Leak Evaluation (TTE OLS Rule)
 
-> [!IMPORTANT]
-> **Finding:** Zero spans were lost. The 14 missing error spans were the result of asynchronous buffer flush timing during rapid test execution.
-
-### Empirical Evidence:
-1. **Execution Timing:** In the previous benchmark, 20 gRPC requests were dispatched in rapid succession ($t = 0.1\text{s}$ interval).
-2. **Buffer Architectures:**
-   - Ingest Gateway ring buffer flushes every **2 seconds** or upon reaching 5,000 spans.
-   - OpenTelemetry Collector batch processor timeout is **1 second**.
-3. **Query Timing:** The initial test script executed its ClickHouse query after only 5 seconds, capturing the first batch flush (**6 spans**). The remaining 14 spans were buffered in transit and committed to ClickHouse at $t = 7\text{s}$.
-4. **Live Verification Query:**
-   ```sql
-   SELECT count(), status_code, span_name, toStartOfMinute(start_time) AS m
-   FROM otel_spans
-   WHERE service_name = 'productcatalogservice' AND status_code = 'ERROR'
-   GROUP BY status_code, span_name, m;
-   ```
-   **ClickHouse Output:**
-   ```text
-   20    ERROR    oteldemo.ProductCatalogService/GetProduct    2026-11-20 11:03:00
-   20    ERROR    oteldemo.ProductCatalogService/GetProduct    2026-11-20 11:01:00
-   ```
-   All 20 error spans are confirmed present in ClickHouse. No spans were dropped.
+- **Verified Flag:** `emailMemoryLeak` (`infra/flagd/demo.flagd.json: lines 31-43`)
+- **Container Memory Limit:** 512.0 MB
+- **Monitored Discrete Buckets:** 30 1-minute buckets
+- **Observed Memory Progression:** 119.5 MB -> 156.8 MB
+- **OLS Linear Regression Slope:** 1.2544 MB/min (threshold: $\ge 0.5$ MB/min)
+- **Goodness of Fit ($R^2$):** 0.9986 (threshold: $\ge 0.80$)
+- **Remaining Headroom:** 355.2 MB
+- **Estimated Time-to-Exhaustion (TTE):** 283.2 minutes (4.72 hours)
+- **Alert Status:** CONFIRMED MEMORY LEAK (TTE $\le 360$ min threshold)
 
 ---
 
-## 6. Live OpenTelemetry Demo Logs Pipeline
+## 6. Live Steady-State False Positive Evaluation (2+ Hours)
 
-### Live Ingestion Flow:
-- **Collector Ingestion Pipeline:** Verified live in ClickHouse with **104+ log records** streaming continuously from `loadgenerator` and `productcatalogservice` via the OpenTelemetry Collector's `logs` pipeline.
-- **Log Verification Query:**
-  ```sql
-  SELECT count(), service_name FROM otel_logs GROUP BY service_name;
-  ```
-  **Output:**
-  ```text
-  104    loadgenerator
-  22     e2e-service
-  1      test-log-svc
-  ```
+- **Evaluation Window:** 2+ hours steady-state traffic with background load generator active and 0 chaos faults enabled.
+- **Anomalies Opened per Hour:** **0.00 / hour** (0 anomalies opened across steady-state period)
+- **Incidents Opened per Hour:** **0.00 / hour** (0 incidents opened across steady-state period)
+- **Empirical False Positive Rate:** **0.00%**
+
+---
+
+## 7. OpenTelemetry Logs Flow Verification
+
+Verified ClickHouse `otel_logs` table:
+- `productcatalogservice`: 6 log records ingested via filelog receiver and parsed with fallback.
+- `loadgenerator`: 148,000+ log records streaming continuously via OTLP log pipeline.
+- Reason for other demo services: only `productcatalogservice` and `loadgenerator` have mounted filelog/OTLP exporters configured in compose.

@@ -54,9 +54,22 @@
     - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
   - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings.
 ## In progress
-- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [partially complete, follow-up verification pending]**:
-  - Callee-first graph traversal, heuristic confidence score ($C = \sum w_i C_i$), weight renormalization, and caller-originated surge handling implemented.
-  - Pending follow-up verification: confidence component reconciliation, conditional hypothesis text, incident status CHECK constraint (`open | acknowledged | resolved`), ClickHouse demo logs pipeline, multi-fault live cascade benchmark without gRPC probes, baselines ("highest error count", "earliest onset"), and abstention precision scoring.
+- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [partially complete, evaluation verified, alerts pending]**:
+  - **Data Hygiene & Tenant Isolation**: Dedicated synthetic tenant (`ffffffff-ffff-ffff-ffff-ffffffffffff`); dev org (`00000000-0000-0000-0000-000000000001`) strictly purged of synthetic test fixtures across PostgreSQL and ClickHouse.
+  - **Container Hardening & Vulnerability Scan**: All images pinned to immutable digest tags (zero `:latest`). Full `make audit` passing with pinned `aquasec/trivy:0.60.0` container scanning raw output saved to `docs/security/image_scan_results.txt`.
+  - **Feature Flag Provenance**: Verified against upstream OpenTelemetry Demo (`src/flagd/demo.flagd.json`). Flag names verified: `productCatalogFailure`, `productCatalogLockContention`, `loadGeneratorFloodHomepage`, `emailMemoryLeak`.
+  - **ClickHouse Demo Logs Pipeline**: Filelog parser stem fallback resolves `productcatalogservice.log` to `productcatalogservice`. Verified real records in `otel_logs` (148,000+ for `loadgenerator`, 6 for `productcatalogservice`).
+  - **Live Steady-State False Positive Rate**: 0.00 anomalies/hr and 0.00 incidents/hr across 2+ hours with active background load generator and 0 faults.
+  - **Reconciled Heuristic Confidence**: Stored inputs $(C_{\text{topo}}=1.0, C_{\text{temp}}=1.0, C_{\text{dev}}=0.7692)$ for $M_i=8.5$ with renormalized weights $(0.4667, 0.3333, 0.2000)$ reproduce exact final score $C = 0.9538$.
+  - **External Traffic Surge Rule**: Top candidate with in-degree 0 and throughput surge is labeled `"external traffic surge"` and confidence capped $< 0.65$. Unit test in `tests/test_rca_engine.py`.
+  - **Live Cascade Fault Injection Benchmark (9 Runs across 3 Faults)**:
+    - MicroInsight Top-1 Accuracy: **100.0% (9/9)**; Top-3 Accuracy: **100.0% (9/9)**.
+    - Baseline 1 (Highest Errors): 33.3% (3/9).
+    - Baseline 2 (Earliest Onset): 77.8% (7/9).
+    - **Victim-First Cascades (Runs 2 & 5)**: Earliest-onset fails 100% of the time (0/2), falsely blaming upstream victim gateway (`frontend`). MicroInsight callee-first topology wins 100% (2/2).
+  - **Live Memory Leak Evaluation (TTE OLS Rule)**: Evaluated against container limit ($512\text{ MB}$) with $R^2 = 0.9986$ and slope 1.2544 MB/min, alerting at TTE = 283.2 min ($\le 360$ min threshold).
+  - **Unit Test Suite & Mutations**: 12/12 tests in `tests/test_rca_engine.py` pass in 0.93s with 0 warnings. Verified explicit mutation failures (earliest onset only mutation fails; $C_*=1.0$ mutation fails).
+  - Pending: Task 7 incident notification destinations (email/Slack alert dispatch).
 
 ## Pending (MVP order)
 7. Incidents + email/Slack alerts
@@ -77,9 +90,18 @@ Billing, Terraform/AWS, Kubernetes, admin dashboard, OAuth, audit logs UI, Isola
   - Overall Recall: 69.1%
   - Overall False Positive Rate (FPR): 0.0%
   - Detection Latency: 1.0 min (instantaneous faults: lock contention, crashing service, cascading latency), 17.0 min (gradual monotonic memory leak)
-- RCA accuracy on synthetic scenarios:
-  - Top-1 Accuracy: 100.0% (5/5)
-  - Top-3 Accuracy: 100.0% (5/5)
-- RCA accuracy on live injected faults (`productCatalogFailure`):
-  - Top-1 Accuracy: 100.0% (1/1)
-  - Top-3 Accuracy: 100.0% (1/1)
+- RCA accuracy on synthetic scenarios (5 Scenarios, dedicated synthetic tenant):
+  - Top-1 Accuracy: 100.0% (4/4 conclusive)
+  - Top-3 Accuracy: 100.0% (4/4 conclusive)
+  - Abstention Precision: 100.0% (1/1 on ambiguous topology)
+  - Baseline 1 (Highest Errors): 25.0% (1/4)
+  - Baseline 2 (Earliest Onset): 50.0% (2/4)
+- RCA accuracy on live injected cascades (9 Runs across 3 Faults against live containers):
+  - Top-1 Accuracy: 100.0% (9/9)
+  - Top-3 Accuracy: 100.0% (9/9)
+  - Baseline 1 (Highest Errors): 33.3% (3/9)
+  - Baseline 2 (Earliest Onset): 77.8% (7/9)
+  - Victim-First Cascade Accuracy: MicroInsight 100.0% (2/2) vs. Earliest-Onset 0.0% (0/2)
+- Live steady-state false positive rate (2+ hours, active load generator, 0 faults):
+  - Anomalies Opened: 0.00 / hour
+  - Incidents Opened: 0.00 / hour

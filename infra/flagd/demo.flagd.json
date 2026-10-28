@@ -3,7 +3,7 @@
   "flags": {
     "productCatalogFailure": {
       "state": "ENABLED",
-      "description": "Fail product catalog service",
+      "description": "Fail product catalog service on a specific product",
       "defaultVariant": "off",
       "variants": {
         "off": false,
@@ -12,20 +12,33 @@
     },
     "productCatalogLockContention": {
       "state": "ENABLED",
-      "description": "Trigger lock contention",
+      "description": "Trigger lock contention on the product catalog database",
       "defaultVariant": "off",
       "variants": {
         "off": false,
         "on": true
       }
     },
-    "loadgeneratorFloodHomepage": {
+    "loadGeneratorFloodHomepage": {
       "state": "ENABLED",
-      "description": "Trigger flood of homepage from loadgenerator",
+      "description": "Flood the frontend with a large amount of requests.",
       "defaultVariant": "off",
       "variants": {
         "off": 0,
-        "on": 50
+        "on": 100
+      }
+    },
+    "emailMemoryLeak": {
+      "state": "ENABLED",
+      "description": "Memory leak in the email service.",
+      "defaultVariant": "off",
+      "variants": {
+        "off": 0,
+        "1x": 1,
+        "10x": 10,
+        "100x": 100,
+        "1000x": 1000,
+        "10000x": 10000
       }
     }
   }
