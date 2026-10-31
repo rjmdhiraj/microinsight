@@ -45,6 +45,8 @@ WHERE s.start_time >= %(window_start)s
   AND c.start_time < %(window_end)s
   AND s.span_kind = 'SERVER'
   AND c.span_kind = 'CLIENT'
+  AND c.service_name != ''
+  AND s.service_name != ''
 GROUP BY s.org_id, window_start, caller_service, callee_service
 
 UNION ALL
@@ -55,19 +57,19 @@ SELECT
     toStartOfMinute(c.start_time) AS window_start,
     c.service_name AS caller_service,
     multiIf(
-        mapContains(c.attributes, 'db.system.name'),
-        concat(c.attributes['db.system.name'], ':', if(mapContains(c.attributes, 'db.namespace'), c.attributes['db.namespace'], 'default')),
-        mapContains(c.attributes, 'db.system'),
-        concat(c.attributes['db.system'], ':', if(mapContains(c.attributes, 'db.name'), c.attributes['db.name'], 'default')),
-        mapContains(c.attributes, 'peer.service'),
+        mapContains(c.attributes, 'db.system.name') AND c.attributes['db.system.name'] != '',
+        concat(c.attributes['db.system.name'], ':', if(mapContains(c.attributes, 'db.namespace') AND c.attributes['db.namespace'] != '', c.attributes['db.namespace'], 'default')),
+        mapContains(c.attributes, 'db.system') AND c.attributes['db.system'] != '',
+        concat(c.attributes['db.system'], ':', if(mapContains(c.attributes, 'db.name') AND c.attributes['db.name'] != '', c.attributes['db.name'], 'default')),
+        mapContains(c.attributes, 'peer.service') AND c.attributes['peer.service'] != '',
         c.attributes['peer.service'],
-        mapContains(c.attributes, 'server.address'),
+        mapContains(c.attributes, 'server.address') AND c.attributes['server.address'] != '',
         c.attributes['server.address'],
-        mapContains(c.attributes, 'net.peer.name'),
+        mapContains(c.attributes, 'net.peer.name') AND c.attributes['net.peer.name'] != '',
         c.attributes['net.peer.name'],
-        mapContains(c.attributes, 'url.full'),
+        mapContains(c.attributes, 'url.full') AND domain(c.attributes['url.full']) != '',
         domain(c.attributes['url.full']),
-        mapContains(c.attributes, 'http.url'),
+        mapContains(c.attributes, 'http.url') AND domain(c.attributes['http.url']) != '',
         domain(c.attributes['http.url']),
         'external-endpoint'
     ) AS callee_service,
@@ -86,6 +88,7 @@ LEFT ANTI JOIN (
 WHERE c.start_time >= %(window_start)s
   AND c.start_time < %(window_end)s
   AND c.span_kind = 'CLIENT'
+  AND c.service_name != ''
   AND (
       mapContains(c.attributes, 'db.system') OR
       mapContains(c.attributes, 'db.system.name') OR
@@ -95,7 +98,8 @@ WHERE c.start_time >= %(window_start)s
       mapContains(c.attributes, 'http.url') OR
       mapContains(c.attributes, 'url.full')
   )
-GROUP BY c.org_id, window_start, caller_service, callee_service;
+GROUP BY c.org_id, window_start, caller_service, callee_service
+HAVING callee_service != '';
 """
 
 

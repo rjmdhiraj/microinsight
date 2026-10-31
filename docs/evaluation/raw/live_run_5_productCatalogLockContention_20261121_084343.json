@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_num": 5,
+    "run_id": "Run 5 (productCatalogLockContention #2)",
+    "timestamp_utc": "2026-11-21T08:43:43.665274+00:00",
+    "pinned_flagd_sha": "c803c129aa45ed1ba18e91a04ba45f59410d26c5",
+    "flag_name": "productCatalogLockContention",
+    "flag_lines": "infra/flagd/demo.flagd.json: lines 202-210",
+    "variant_enabled": true,
+    "true_cause": "productcatalogservice",
+    "is_victim_first": true,
+    "detection_latency_sec": 120.0,
+    "recovery_gap_sec": 30.0
+  },
+  "incident": {
+    "incident_id": "37d3c758-0abc-478b-ae11-d44083efb6b9",
+    "title": "High anomaly severity on productcatalogservice",
+    "confidence_score": 0.7667,
+    "confidence_label": "High Confidence",
+    "root_cause_service": "productcatalogservice",
+    "hypothesis": "Candidate 'productcatalogservice' is a terminal dependency sink with no downstream callees (C_topo = 1.00). Anomalies lagged 1 minute(s) behind peer services (C_temp = 0.30). Telemetry logs absent for this service; confidence weights renormalized across topology, timing, and severity. Anomaly severity magnitude C_dev = 1.00. Overall heuristic confidence score C = 0.77 (High Confidence).",
+    "affected_services": [
+      "frontend",
+      "productcatalogservice"
+    ],
+    "ranked_candidates": [
+      {
+        "service": "productcatalogservice",
+        "confidence": 0.7667,
+        "label": "High Confidence",
+        "breakdown": {
+          "c_topo": 1.0,
+          "c_temp": 0.3,
+          "c_logs": 0.0,
+          "c_dev": 1.0
+        },
+        "weights": {
+          "w_topo": 0.4667,
+          "w_temp": 0.3333,
+          "w_logs": 0.0,
+          "w_dev": 0.2
+        },
+        "z_score": 12.0,
+        "is_external_surge": false,
+        "is_caller_originated": false
+      },
+      {
+        "service": "frontend",
+        "confidence": 0.4588,
+        "label": "Moderate Confidence",
+        "breakdown": {
+          "c_topo": 0.2,
+          "c_temp": 1.0,
+          "c_logs": 0.2505,
+          "c_dev": 0.5077
+        },
+        "weights": {
+          "w_topo": 0.35,
+          "w_temp": 0.25,
+          "w_logs": 0.25,
+          "w_dev": 0.15
+        },
+        "z_score": 6.8,
+        "is_external_surge": false,
+        "is_caller_originated": false
+      }
+    ]
+  },
+  "baselines": {
+    "highest_errors": {
+      "identified": "N/A (Latency fault, 0 errors)",
+      "correct": false
+    },
+    "earliest_onset": {
+      "identified": "frontend",
+      "correct": false
+    },
+    "deepest_callee": {
+      "identified": "productcatalogservice",
+      "correct": true
+    }
+  }
+}

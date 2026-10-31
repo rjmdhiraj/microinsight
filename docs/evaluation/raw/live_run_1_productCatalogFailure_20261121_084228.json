@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_num": 1,
+    "run_id": "Run 1 (productCatalogFailure #1)",
+    "timestamp_utc": "2026-11-21T08:42:28.935345+00:00",
+    "pinned_flagd_sha": "c803c129aa45ed1ba18e91a04ba45f59410d26c5",
+    "flag_name": "productCatalogFailure",
+    "flag_lines": "infra/flagd/demo.flagd.json: lines 179-201",
+    "variant_enabled": true,
+    "true_cause": "productcatalogservice",
+    "is_victim_first": false,
+    "detection_latency_sec": 120.0,
+    "recovery_gap_sec": 30.0
+  },
+  "incident": {
+    "incident_id": "37d3c758-0abc-478b-ae11-d44083efb6b9",
+    "title": "High anomaly severity on productcatalogservice",
+    "confidence_score": 0.7,
+    "confidence_label": "High Confidence",
+    "root_cause_service": "productcatalogservice",
+    "hypothesis": "Candidate 'productcatalogservice' is a terminal dependency sink with no downstream callees (C_topo = 1.00). Anomalies lagged 15 minute(s) behind peer services (C_temp = 0.10). Telemetry logs absent for this service; confidence weights renormalized across topology, timing, and severity. Anomaly severity magnitude C_dev = 1.00. Overall heuristic confidence score C = 0.70 (High Confidence).",
+    "affected_services": [
+      "frontend",
+      "productcatalogservice"
+    ],
+    "ranked_candidates": [
+      {
+        "service": "productcatalogservice",
+        "confidence": 0.7,
+        "label": "High Confidence",
+        "breakdown": {
+          "c_topo": 1.0,
+          "c_temp": 0.1,
+          "c_logs": 0.0,
+          "c_dev": 1.0
+        },
+        "weights": {
+          "w_topo": 0.4667,
+          "w_temp": 0.3333,
+          "w_logs": 0.0,
+          "w_dev": 0.2
+        },
+        "z_score": 10.0,
+        "is_external_surge": false,
+        "is_caller_originated": false
+      },
+      {
+        "service": "frontend",
+        "confidence": 0.5325,
+        "label": "Moderate Confidence",
+        "breakdown": {
+          "c_topo": 0.2,
+          "c_temp": 1.0,
+          "c_logs": 0.25,
+          "c_dev": 1.0
+        },
+        "weights": {
+          "w_topo": 0.35,
+          "w_temp": 0.25,
+          "w_logs": 0.25,
+          "w_dev": 0.15
+        },
+        "z_score": 66.26666666666667,
+        "is_external_surge": false,
+        "is_caller_originated": false
+      }
+    ]
+  },
+  "baselines": {
+    "highest_errors": {
+      "identified": "productcatalogservice",
+      "correct": true
+    },
+    "earliest_onset": {
+      "identified": "productcatalogservice",
+      "correct": true
+    },
+    "deepest_callee": {
+      "identified": "productcatalogservice",
+      "correct": true
+    }
+  }
+}

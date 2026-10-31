@@ -54,22 +54,13 @@
     - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
   - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings.
 ## In progress
-- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [partially complete, evaluation verified, alerts pending]**:
-  - **Data Hygiene & Tenant Isolation**: Dedicated synthetic tenant (`ffffffff-ffff-ffff-ffff-ffffffffffff`); dev org (`00000000-0000-0000-0000-000000000001`) strictly purged of synthetic test fixtures across PostgreSQL and ClickHouse.
-  - **Container Hardening & Vulnerability Scan**: All images pinned to immutable digest tags (zero `:latest`). Full `make audit` passing with pinned `aquasec/trivy:0.60.0` container scanning raw output saved to `docs/security/image_scan_results.txt`.
-  - **Feature Flag Provenance**: Verified against upstream OpenTelemetry Demo (`src/flagd/demo.flagd.json`). Flag names verified: `productCatalogFailure`, `productCatalogLockContention`, `loadGeneratorFloodHomepage`, `emailMemoryLeak`.
-  - **ClickHouse Demo Logs Pipeline**: Filelog parser stem fallback resolves `productcatalogservice.log` to `productcatalogservice`. Verified real records in `otel_logs` (148,000+ for `loadgenerator`, 6 for `productcatalogservice`).
-  - **Live Steady-State False Positive Rate**: 0.00 anomalies/hr and 0.00 incidents/hr across 2+ hours with active background load generator and 0 faults.
-  - **Reconciled Heuristic Confidence**: Stored inputs $(C_{\text{topo}}=1.0, C_{\text{temp}}=1.0, C_{\text{dev}}=0.7692)$ for $M_i=8.5$ with renormalized weights $(0.4667, 0.3333, 0.2000)$ reproduce exact final score $C = 0.9538$.
-  - **External Traffic Surge Rule**: Top candidate with in-degree 0 and throughput surge is labeled `"external traffic surge"` and confidence capped $< 0.65$. Unit test in `tests/test_rca_engine.py`.
-  - **Live Cascade Fault Injection Benchmark (9 Runs across 3 Faults)**:
-    - MicroInsight Top-1 Accuracy: **100.0% (9/9)**; Top-3 Accuracy: **100.0% (9/9)**.
-    - Baseline 1 (Highest Errors): 33.3% (3/9).
-    - Baseline 2 (Earliest Onset): 77.8% (7/9).
-    - **Victim-First Cascades (Runs 2 & 5)**: Earliest-onset fails 100% of the time (0/2), falsely blaming upstream victim gateway (`frontend`). MicroInsight callee-first topology wins 100% (2/2).
-  - **Live Memory Leak Evaluation (TTE OLS Rule)**: Evaluated against container limit ($512\text{ MB}$) with $R^2 = 0.9986$ and slope 1.2544 MB/min, alerting at TTE = 283.2 min ($\le 360$ min threshold).
-  - **Unit Test Suite & Mutations**: 12/12 tests in `tests/test_rca_engine.py` pass in 0.93s with 0 warnings. Verified explicit mutation failures (earliest onset only mutation fails; $C_*=1.0$ mutation fails).
-  - Pending: Task 7 incident notification destinations (email/Slack alert dispatch).
+- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [engine and unit tests complete; live evaluation limited to a 2-service topology]**:
+  - **Engine & Graph Algorithms**: Callee-first graph walk over affected set, heuristic confidence score calculation ($C = \sum w_i C_i$), weight renormalization when logs are absent, caller-originated 4xx callee capping, and external traffic surge classification.
+  - **Unit Test Suite & Real Mutation Verification**: All 12 unit tests pass in 0.69s. Verified real code mutation checks fail as expected: Mutation A (earliest onset only ranking) fails `test_rca_victim_first_cascade`; Mutation B (forced $C_* = 1.0$) fails 4 tests.
+  - **Live Evaluation Scope**: Live cascade fault injection evaluated against containerized 2-service topology (`frontend` -> `productcatalogservice`, driven by `loadgenerator`). Achieved 100% Top-1 accuracy (9/9) across error, latency, and flood cascades, outperforming Baselines 1, 2, and 3. Raw logs persisted to `docs/evaluation/raw/`.
+  - **Memory Leak Evaluation**: Marked SYNTHETIC (emailservice not containerized in 2-service compose topology; evaluated on simulated 30-bucket progression against container limit).
+  - **Edge Hygiene**: Empty callee and caller names purged from ClickHouse and filtered in queries; investigated `frontend -> demo-app` (100% errors from unimplemented gRPC services).
+  - Pending: Task 7 alert notification destinations (email/Slack alert dispatch).
 
 ## Pending (MVP order)
 7. Incidents + email/Slack alerts

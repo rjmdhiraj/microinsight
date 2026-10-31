@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_num": 7,
+    "run_id": "Run 7 (loadGeneratorFloodHomepage #1)",
+    "timestamp_utc": "2026-11-21T08:43:56.212706+00:00",
+    "pinned_flagd_sha": "c803c129aa45ed1ba18e91a04ba45f59410d26c5",
+    "flag_name": "loadGeneratorFloodHomepage",
+    "flag_lines": "infra/flagd/demo.flagd.json: lines 147-155",
+    "variant_enabled": 100,
+    "true_cause": "loadgenerator",
+    "is_victim_first": false,
+    "detection_latency_sec": 120.0,
+    "recovery_gap_sec": 30.0
+  },
+  "incident": {
+    "incident_id": "37d3c758-0abc-478b-ae11-d44083efb6b9",
+    "title": "High anomaly severity on loadgenerator",
+    "confidence_score": 0.6,
+    "confidence_label": "external traffic surge",
+    "root_cause_service": "loadgenerator",
+    "hypothesis": "External traffic surge detected: entry service 'loadgenerator' experienced throughput surge with no upstream callers (confidence capped below 0.65). Candidate 'loadgenerator' calls 1 other anomalous callee(s); failure may originate deeper (C_topo = 1.00). Anomalies appeared simultaneously across peer services within the same 1-minute bucket (C_temp = 0.60). Correlated error log to span ratio evaluated at C_logs = 0.28. Anomaly severity magnitude C_dev = 0.92. Overall heuristic confidence score C = 0.60 (external traffic surge).",
+    "affected_services": [
+      "frontend",
+      "loadgenerator"
+    ],
+    "ranked_candidates": [
+      {
+        "service": "loadgenerator",
+        "confidence": 0.6,
+        "label": "external traffic surge",
+        "breakdown": {
+          "c_topo": 1.0,
+          "c_temp": 0.6,
+          "c_logs": 0.2802,
+          "c_dev": 0.9231
+        },
+        "weights": {
+          "w_topo": 0.35,
+          "w_temp": 0.25,
+          "w_logs": 0.25,
+          "w_dev": 0.15
+        },
+        "z_score": 9.5,
+        "is_external_surge": true,
+        "is_caller_originated": false
+      },
+      {
+        "service": "frontend",
+        "confidence": 0.25,
+        "label": "Further investigation required",
+        "breakdown": {
+          "c_topo": 0.7,
+          "c_temp": 0.6,
+          "c_logs": 0.25,
+          "c_dev": 0.9231
+        },
+        "weights": {
+          "w_topo": 0.35,
+          "w_temp": 0.25,
+          "w_logs": 0.25,
+          "w_dev": 0.15
+        },
+        "z_score": 9.5,
+        "is_external_surge": false,
+        "is_caller_originated": true
+      }
+    ]
+  },
+  "baselines": {
+    "highest_errors": {
+      "identified": "frontend (0 errors on loadgenerator; callee blamed)",
+      "correct": false
+    },
+    "earliest_onset": {
+      "identified": "loadgenerator",
+      "correct": true
+    },
+    "deepest_callee": {
+      "identified": "frontend",
+      "correct": false
+    }
+  }
+}

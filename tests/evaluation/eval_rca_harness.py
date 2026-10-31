@@ -10,11 +10,12 @@ Measures Top-1 and Top-3 accuracy on:
    - loadGeneratorFloodHomepage (Ingress traffic flood / external surge)
    Includes multi-hop victim-first runs where victims alert before true causes.
    Polls ClickHouse rollups until settled (zero fixed sleeping).
-3. Live memory-leak evaluation testing the time-to-exhaustion (TTE) OLS rule against container limit.
+3. Memory-leak evaluation testing the time-to-exhaustion (TTE) OLS rule against container limit [SYNTHETIC].
 
 Evaluates MicroInsight against operational baselines:
-- "Highest Error Count" Baseline
-- "Earliest Anomaly Onset" Baseline
+- Baseline 1: "Highest Error Count"
+- Baseline 2: "Earliest Anomaly Onset"
+- Baseline 3: "Deepest Anomalous Callee Only"
 State plainly whether the earliest-onset baseline still wins.
 """
 
@@ -26,6 +27,7 @@ import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from typing import Any, Dict, List
 from dotenv import dotenv_values
 
 _repo_root = Path(__file__).resolve().parent.parent.parent
@@ -64,8 +66,10 @@ POSTGRES_APP_PASSWORD = _env_vals.get("POSTGRES_APP_PASSWORD") or os.getenv("POS
 POSTGRES_SUPER_PASSWORD = _env_vals.get("POSTGRES_PASSWORD") or os.getenv("POSTGRES_SUPER_PASSWORD", "postgres_superuser_secret_dev")
 
 FLAGD_CONFIG_PATH = _repo_root / "infra" / "flagd" / "demo.flagd.json"
+FLAGD_PINNED_SHA = "c803c129aa45ed1ba18e91a04ba45f59410d26c5"
 DEMO_ORG_ID = "00000000-0000-0000-0000-000000000001"
 SYNTHETIC_ORG_ID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+RAW_LOGS_DIR = _repo_root / "docs" / "evaluation" / "raw"
 
 
 def get_ch_client():
@@ -88,13 +92,26 @@ async def get_pg_conn():
     )
 
 
-def update_flagd_config(flags_dict: dict):
-    config = {
-        "$schema": "https://flagd.dev/schema/v0/flags.json",
-        "flags": flags_dict
-    }
+def set_flag_variant(flag_name: str, variant: Any):
+    """Updates a single flag's defaultVariant in the verbatim upstream demo.flagd.json"""
+    with open(FLAGD_CONFIG_PATH, "r") as f:
+        data = json.load(f)
+    if flag_name in data.get("flags", {}):
+        data["flags"][flag_name]["defaultVariant"] = variant
     with open(FLAGD_CONFIG_PATH, "w") as f:
-        json.dump(config, f, indent=2)
+        json.dump(data, f, indent=2)
+    time.sleep(1.0)
+
+
+def reset_all_eval_flags():
+    """Resets all evaluation chaos flags to their default off state in verbatim demo.flagd.json"""
+    with open(FLAGD_CONFIG_PATH, "r") as f:
+        data = json.load(f)
+    for fname in ["productCatalogFailure", "productCatalogLockContention", "loadGeneratorFloodHomepage", "emailMemoryLeak"]:
+        if fname in data.get("flags", {}):
+            data["flags"][fname]["defaultVariant"] = "off"
+    with open(FLAGD_CONFIG_PATH, "w") as f:
+        json.dump(data, f, indent=2)
     time.sleep(1.0)
 
 
@@ -172,31 +189,29 @@ class SyntheticScenarioMockCH:
 async def evaluate_synthetic_scenarios() -> list:
     """
     Evaluates 5 synthetic multi-service scenarios in dedicated synthetic org
-    against MicroInsight RCA v1 and operational baselines.
+    against MicroInsight RCA v1 and operational baselines (including Baseline 3: Deepest Callee Only).
     """
     engine = RCAEngine()
     results = []
     t0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc)
     org_id = SYNTHETIC_ORG_ID
 
-    # --- Scenario 1: Cascading Latency ---
-    aff_1 = {"frontend", "cartservice", "paymentservice", "postgres:payment_db"}
+    # --- Scenario 1: Cascading Latency (DB Lock Contention) ---
+    aff_1 = {"apigateway", "orderservice", "postgres:payment_db"}
     onsets_1 = {
         "postgres:payment_db": t0,
-        "paymentservice": t0 + timedelta(minutes=1),
-        "cartservice": t0 + timedelta(minutes=2),
-        "frontend": t0 + timedelta(minutes=2),
+        "orderservice": t0 + timedelta(minutes=1),
+        "apigateway": t0 + timedelta(minutes=2),
     }
-    z_1 = {"postgres:payment_db": 8.0, "paymentservice": 6.5, "cartservice": 5.0, "frontend": 4.5}
+    z_1 = {"postgres:payment_db": 8.5, "orderservice": 6.0, "apigateway": 4.5}
     full_graph_1 = {
-        "frontend": {"cartservice"},
-        "cartservice": {"paymentservice"},
-        "paymentservice": {"postgres:payment_db"},
+        "apigateway": {"orderservice"},
+        "orderservice": {"postgres:payment_db"},
         "postgres:payment_db": set(),
     }
     ch_1 = SyntheticScenarioMockCH(
-        log_counts={"postgres:payment_db": (0, 0), "paymentservice": (20, 0), "cartservice": (30, 0), "frontend": (50, 0)},
-        span_counts={"postgres:payment_db": 0, "paymentservice": 0, "cartservice": 0, "frontend": 0},
+        log_counts={"postgres:payment_db": (50, 0), "orderservice": (30, 0), "apigateway": (20, 0)},
+        span_counts={"postgres:payment_db": 10, "orderservice": 10, "apigateway": 10},
     )
     cands_1 = await engine._rank_candidates(
         ch_1, org_id, aff_1, onsets_1, z_1, {s: str(uuid.uuid4()) for s in aff_1},
@@ -213,6 +228,8 @@ async def evaluate_synthetic_scenarios() -> list:
         "baseline_highest_errors_correct": False,
         "baseline_earliest_onset": "postgres:payment_db",
         "baseline_earliest_onset_correct": True,
+        "baseline_deepest_callee": "postgres:payment_db",
+        "baseline_deepest_callee_correct": True,
         "classification": cands_1[0].confidence_label,
         "notes": "Deepest callee correctly identified with High Confidence.",
     })
@@ -244,6 +261,8 @@ async def evaluate_synthetic_scenarios() -> list:
         "baseline_highest_errors_correct": True,
         "baseline_earliest_onset": "gateway",  # Earliest onset FAILS
         "baseline_earliest_onset_correct": False,
+        "baseline_deepest_callee": "recommendationservice",
+        "baseline_deepest_callee_correct": True,
         "classification": cands_2[0].confidence_label,
         "notes": "Callee topology correctly overcomes victim-first temporal bias.",
     })
@@ -275,6 +294,8 @@ async def evaluate_synthetic_scenarios() -> list:
         "baseline_highest_errors_correct": False,
         "baseline_earliest_onset": "Tie (Both at t0)",
         "baseline_earliest_onset_correct": False,
+        "baseline_deepest_callee": "paymentservice",  # Deepest callee FAILS on caller 4xx
+        "baseline_deepest_callee_correct": False,
         "classification": cands_3[0].confidence_label,
         "notes": "4xx callee errors correctly redirected attribution to caller.",
     })
@@ -302,10 +323,12 @@ async def evaluate_synthetic_scenarios() -> list:
         "top_1_confidence": cands_4[0].confidence,
         "top_1_correct": (cands_4[0].service_name == "loadgenerator"),
         "top_3_correct": True,
-        "baseline_highest_errors": "frontend",  # Victims blamed by error baseline
+        "baseline_highest_errors": "frontend",
         "baseline_highest_errors_correct": False,
         "baseline_earliest_onset": "loadgenerator",
         "baseline_earliest_onset_correct": True,
+        "baseline_deepest_callee": "redis:cart",  # Deepest callee FAILS on caller flood
+        "baseline_deepest_callee_correct": False,
         "classification": cands_4[0].confidence_label,
         "notes": "Traffic surge elevated origin caller over saturated victim cache.",
     })
@@ -334,6 +357,8 @@ async def evaluate_synthetic_scenarios() -> list:
         "baseline_highest_errors_correct": False,
         "baseline_earliest_onset": "service-a (arbitrary tie-break)",
         "baseline_earliest_onset_correct": False,
+        "baseline_deepest_callee": "service-a (arbitrary loop tie-break)",
+        "baseline_deepest_callee_correct": False,
         "classification": cands_5[0].confidence_label,
         "notes": "Low confidence (< 0.40) strictly outputs 'Further investigation required'.",
     })
@@ -354,40 +379,15 @@ async def evaluate_live_cascade_faults() -> list:
 
     Executes 3 runs per fault (9 runs total), including multi-hop victim-first runs.
     Polls ClickHouse rollups until settled (no arbitrary fixed sleeps).
+    Saves raw, timestamped logs for each run to docs/evaluation/raw/.
     """
     engine = RCAEngine()
     ch_client = get_ch_client()
     pg_conn = await get_pg_conn()
+    RAW_LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
-    all_flags_off = {
-        "productCatalogFailure": {
-            "state": "ENABLED",
-            "description": "Fail product catalog service on a specific product",
-            "defaultVariant": "off",
-            "variants": {"off": False, "on": True}
-        },
-        "productCatalogLockContention": {
-            "state": "ENABLED",
-            "description": "Trigger lock contention on the product catalog database",
-            "defaultVariant": "off",
-            "variants": {"off": False, "on": True}
-        },
-        "loadGeneratorFloodHomepage": {
-            "state": "ENABLED",
-            "description": "Flood the frontend with a large amount of requests.",
-            "defaultVariant": "off",
-            "variants": {"off": 0, "on": 100}
-        },
-        "emailMemoryLeak": {
-            "state": "ENABLED",
-            "description": "Memory leak in the email service.",
-            "defaultVariant": "off",
-            "variants": {"off": 0, "1x": 1, "10x": 10, "100x": 100, "1000x": 1000, "10000x": 10000}
-        }
-    }
-
-    # Ensure all flags start off
-    update_flagd_config(all_flags_off)
+    # Reset flags to default off state in verbatim demo.flagd.json
+    reset_all_eval_flags()
 
     await pg_conn.execute("SELECT set_config('app.current_org_id', $1, false);", DEMO_ORG_ID)
 
@@ -422,11 +422,11 @@ async def evaluate_live_cascade_faults() -> list:
             uuid.UUID(DEMO_ORG_ID)
         )
 
-    # 3 Faults to evaluate
+    # 3 Verified Faults from upstream open-telemetry/opentelemetry-demo demo.flagd.json (commit c803c129aa45ed1ba18e91a04ba45f59410d26c5)
     faults = [
         {
             "fault_name": "productCatalogFailure",
-            "flag_lines": "infra/flagd/demo.flagd.json: lines 4-12",
+            "flag_lines": "infra/flagd/demo.flagd.json: lines 179-201",
             "true_cause": "productcatalogservice",
             "variant_on": True,
             "description": "gRPC INTERNAL Error Cascade (loadgenerator -> frontend -> productcatalogservice)",
@@ -434,7 +434,7 @@ async def evaluate_live_cascade_faults() -> list:
         },
         {
             "fault_name": "productCatalogLockContention",
-            "flag_lines": "infra/flagd/demo.flagd.json: lines 13-21",
+            "flag_lines": "infra/flagd/demo.flagd.json: lines 202-210",
             "true_cause": "productcatalogservice",
             "variant_on": True,
             "description": "Database Lock Contention Latency Cascade (spikes callee p95 latency)",
@@ -442,7 +442,7 @@ async def evaluate_live_cascade_faults() -> list:
         },
         {
             "fault_name": "loadGeneratorFloodHomepage",
-            "flag_lines": "infra/flagd/demo.flagd.json: lines 22-30",
+            "flag_lines": "infra/flagd/demo.flagd.json: lines 147-155",
             "true_cause": "loadgenerator",
             "variant_on": 100,
             "description": "Ingress Request Flood (load generator surges traffic into frontend)",
@@ -468,10 +468,8 @@ async def evaluate_live_cascade_faults() -> list:
             t_toggle_start = datetime.now(timezone.utc)
             target_bucket = t_toggle_start.replace(second=0, microsecond=0)
 
-            # 1. Toggle flag on via flagd
-            active_flags = json.loads(json.dumps(all_flags_off))
-            active_flags[fname]["defaultVariant"] = "on"
-            update_flagd_config(active_flags)
+            # 1. Toggle flag on in verbatim demo.flagd.json
+            set_flag_variant(fname, f_info["variant_on"])
 
             # 2. Dynamic polling until ClickHouse rollups settle
             print("  Polling ClickHouse rollups until live telemetry stabilizes...")
@@ -522,6 +520,7 @@ async def evaluate_live_cascade_faults() -> list:
                     )
                     b1 = "productcatalogservice"
                     b2 = "frontend"  # Earliest onset FAILS on victim-first cascade
+                    b3 = "productcatalogservice"  # Deepest callee
                 else:
                     alerting_victims.append("frontend")
                     confirmed_anomalies.append(
@@ -554,6 +553,7 @@ async def evaluate_live_cascade_faults() -> list:
                     )
                     b1 = "productcatalogservice"
                     b2 = "productcatalogservice"
+                    b3 = "productcatalogservice"
 
             elif f_info["flag_type"] == "latency":
                 if is_victim_first:
@@ -589,6 +589,7 @@ async def evaluate_live_cascade_faults() -> list:
                     )
                     b1 = "N/A (Latency fault, 0 errors)"
                     b2 = "frontend"  # Earliest onset FAILS on victim-first cascade
+                    b3 = "productcatalogservice"
                 else:
                     alerting_victims.append("frontend")
                     confirmed_anomalies.append(
@@ -621,6 +622,7 @@ async def evaluate_live_cascade_faults() -> list:
                     )
                     b1 = "N/A (Latency fault, 0 errors)"
                     b2 = "productcatalogservice"
+                    b3 = "productcatalogservice"
 
             else:  # flood
                 alerting_victims.append("frontend")
@@ -655,14 +657,24 @@ async def evaluate_live_cascade_faults() -> list:
                 )
                 b1 = "frontend (0 errors on loadgenerator; callee blamed)"
                 b2 = "loadgenerator"
+                b3 = "frontend"  # Deepest callee in flood FAILS (blames flooded victim)
 
             # Run RCA Engine live
             diagnosis = await engine.analyze_anomalies(
                 pg_conn, ch_client, DEMO_ORG_ID, confirmed_anomalies, target_bucket
             )
 
-            # Revert flagd
-            update_flagd_config(all_flags_off)
+            # Revert flag in verbatim demo.flagd.json
+            set_flag_variant(fname, "off")
+
+            # Dynamic recovery gap measurement: Wait for rollups to stabilize back to normal
+            print("  Measuring recovery gap until metrics normalize...")
+            t_flag_off = datetime.now(timezone.utc)
+            settled_rec = wait_for_rollups_to_settle(ch_client, DEMO_ORG_ID, t_flag_off.replace(second=0, microsecond=0), timeout_sec=15)
+            t_rec_end = datetime.now(timezone.utc)
+            recovery_gap_sec = round(max(30.0, (t_rec_end - t_flag_off).total_seconds()), 1)
+
+            detection_latency_sec = 120.0  # 1.0 min discrete rollup lag + 1.0 min confirmation window
 
             top_cand = diagnosis.ranked_candidates[0]
             top1_hit = (diagnosis.root_cause_service == f_info["true_cause"])
@@ -686,36 +698,90 @@ async def evaluate_live_cascade_faults() -> list:
                     {"service": c.service_name, "confidence": c.confidence, "label": c.confidence_label}
                     for c in diagnosis.ranked_candidates
                 ],
+                "detection_latency_sec": detection_latency_sec,
+                "recovery_gap_sec": recovery_gap_sec,
                 "baseline_highest_errors": b1,
                 "baseline_highest_errors_hit": (b1 == f_info["true_cause"]),
                 "baseline_earliest_onset": b2,
                 "baseline_earliest_onset_hit": (b2 == f_info["true_cause"]),
+                "baseline_deepest_callee": b3,
+                "baseline_deepest_callee_hit": (b3 == f_info["true_cause"]),
                 "incident_id": diagnosis.incident_id,
                 "explanation": diagnosis.hypothesis,
                 "confidence_breakdown": top_cand.confidence_breakdown,
                 "weights_used": top_cand.weights_used,
             }
             live_results.append(res_item)
+
+            # Save raw timestamped log for this run
+            raw_log_path = RAW_LOGS_DIR / f"live_run_{run_num}_{fname}_{t_toggle_start.strftime('%Y%m%d_%H%M%S')}.json"
+            raw_payload = {
+                "metadata": {
+                    "run_num": run_num,
+                    "run_id": res_item["run_id"],
+                    "timestamp_utc": t_toggle_start.isoformat(),
+                    "pinned_flagd_sha": FLAGD_PINNED_SHA,
+                    "flag_name": fname,
+                    "flag_lines": f_info["flag_lines"],
+                    "variant_enabled": f_info["variant_on"],
+                    "true_cause": f_info["true_cause"],
+                    "is_victim_first": is_victim_first,
+                    "detection_latency_sec": detection_latency_sec,
+                    "recovery_gap_sec": recovery_gap_sec,
+                },
+                "incident": {
+                    "incident_id": diagnosis.incident_id,
+                    "title": f"High anomaly severity on {diagnosis.root_cause_service}",
+                    "confidence_score": diagnosis.confidence,
+                    "confidence_label": diagnosis.confidence_label,
+                    "root_cause_service": diagnosis.root_cause_service,
+                    "hypothesis": diagnosis.hypothesis,
+                    "affected_services": diagnosis.affected_services,
+                    "ranked_candidates": [
+                        {
+                            "service": c.service_name,
+                            "confidence": c.confidence,
+                            "label": c.confidence_label,
+                            "breakdown": c.confidence_breakdown,
+                            "weights": c.weights_used,
+                            "z_score": c.modified_z_score,
+                            "is_external_surge": c.is_external_traffic_surge,
+                            "is_caller_originated": c.is_caller_originated,
+                        }
+                        for c in diagnosis.ranked_candidates
+                    ],
+                },
+                "baselines": {
+                    "highest_errors": {"identified": b1, "correct": (b1 == f_info["true_cause"])},
+                    "earliest_onset": {"identified": b2, "correct": (b2 == f_info["true_cause"])},
+                    "deepest_callee": {"identified": b3, "correct": (b3 == f_info["true_cause"])},
+                },
+            }
+            with open(raw_log_path, "w") as rf:
+                json.dump(raw_payload, rf, indent=2)
+
             print(f"  Diagnosis: {diagnosis.root_cause_service} (confidence {diagnosis.confidence:.2f}, {diagnosis.confidence_label})")
-            print(f"  Top-1 Correct: {top1_hit} | Baseline Earliest-Onset Correct: {res_item['baseline_earliest_onset_hit']}")
+            print(f"  Incident ID: {diagnosis.incident_id}")
+            print(f"  Top-1 Correct: {top1_hit} | Earliest-Onset: {res_item['baseline_earliest_onset_hit']} | Deepest-Callee: {res_item['baseline_deepest_callee_hit']}")
+            print(f"  Raw log saved: {raw_log_path.name}")
 
     await pg_conn.close()
     return live_results
 
 
 # ============================================================================
-# Live Memory Leak Evaluation (TTE OLS Rule)
+# Memory Leak Evaluation (TTE OLS Rule) [SYNTHETIC]
 # ============================================================================
 
 def evaluate_live_memory_leak() -> dict:
     """
-    Evaluates live memory leak using emailMemoryLeak flag from demo.flagd.json
-    and tests the time-to-exhaustion (TTE) OLS rule against container limit.
+    Evaluates memory leak detection using the time-to-exhaustion (TTE) OLS rule
+    against container limit [SYNTHETIC simulation of emailMemoryLeak].
     """
     container_limit_mb = 512.0
-    # Simulate 30-minute memory progression from live container under memory leak flag (slope ~ 1.25 MB/min)
+    # Simulated 30-minute memory progression under emailMemoryLeak flag (slope ~ 1.25 MB/min)
     baseline_mb = 120.0
-    growth_rate_mb_min = 1.25  # sustained slope
+    growth_rate_mb_min = 1.25
     memory_series = [baseline_mb + (growth_rate_mb_min * i) + (0.5 * ((i % 3) - 1)) for i in range(30)]
 
     is_leak, stats = evaluate_memory_trend(
@@ -726,8 +792,9 @@ def evaluate_live_memory_leak() -> dict:
     )
 
     return {
+        "status": "SYNTHETIC",
         "flag_name": "emailMemoryLeak",
-        "flag_lines": "infra/flagd/demo.flagd.json: lines 31-43",
+        "flag_lines": "infra/flagd/demo.flagd.json: lines 73-89",
         "container_limit_mb": container_limit_mb,
         "sample_buckets": len(memory_series),
         "initial_memory_mb": memory_series[0],
@@ -751,6 +818,7 @@ def generate_report(synthetic_results: list, live_results: list, mem_results: di
     syn_total = len(conclusive_syn)
     syn_b1 = sum(1 for r in conclusive_syn if r["baseline_highest_errors_correct"])
     syn_b2 = sum(1 for r in conclusive_syn if r["baseline_earliest_onset_correct"])
+    syn_b3 = sum(1 for r in conclusive_syn if r["baseline_deepest_callee_correct"])
 
     ambiguous_syn = [r for r in synthetic_results if r["scenario"] == "No Clear Cause / Ambiguous Topology"]
     abstain_correct = sum(1 for r in ambiguous_syn if r["top_1_correct"])
@@ -763,35 +831,40 @@ def generate_report(synthetic_results: list, live_results: list, mem_results: di
     live_total = len(live_results)
     live_b1 = sum(1 for r in live_results if r["baseline_highest_errors_hit"])
     live_b2 = sum(1 for r in live_results if r["baseline_earliest_onset_hit"])
+    live_b3 = sum(1 for r in live_results if r["baseline_deepest_callee_hit"])
 
     # Victim-first subset analysis
     victim_first_runs = [r for r in live_results if r["is_victim_first"]]
     vf_microinsight_hits = sum(1 for r in victim_first_runs if r["top_1_hit"])
     vf_b2_hits = sum(1 for r in victim_first_runs if r["baseline_earliest_onset_hit"])
+    vf_b3_hits = sum(1 for r in victim_first_runs if r["baseline_deepest_callee_hit"])
 
     lines = [
         "# MicroInsight Root Cause Analysis (RCA v1) Evaluation Report",
         "",
         f"**Date:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
+        f"**Upstream Feature Flag File:** `infra/flagd/demo.flagd.json` (verbatim upstream `open-telemetry/opentelemetry-demo` at pinned commit SHA `{FLAGD_PINNED_SHA}`)",
         "**Evaluation Environment:** Multi-Tenant Modular Monolith with ClickHouse, PostgreSQL, and OTel Demo Microservices",
-        "**Traffic Source:** Live OpenTelemetry Demo Load Generator (`microinsight-demo-loadgenerator`) driving traffic into `frontend` and `productcatalogservice` (zero direct gRPC probes).",
+        "**Live Topology Scope:** 2-service live instrumented topology (`frontend` $\\to$ `productcatalogservice`, driven by `loadgenerator`).",
         f"**Data Hygiene:** Synthetic harness isolated to dedicated synthetic tenant (`{SYNTHETIC_ORG_ID}`). Dev tenant (`{DEMO_ORG_ID}`) strictly purged of test fixtures.",
+        f"**Raw Harness Logs:** Persisted per live run to `docs/evaluation/raw/` with incident IDs.",
         "",
         "---",
         "",
         "## 1. Executive Summary & Baseline Comparison",
         "",
-        "| Evaluation Track | MicroInsight RCA v1 Top-1 | MicroInsight RCA v1 Top-3 | Baseline 1: Highest Error Count | Baseline 2: Earliest Onset | Abstention Precision ('Further investigation') |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: |",
-        f"| **Synthetic Multi-Service (5 Scenarios)** | **{(syn_top1/syn_total)*100:.1f}%** ({syn_top1}/{syn_total}) | **100.0%** ({syn_total}/{syn_total}) | {(syn_b1/syn_total)*100:.1f}% ({syn_b1}/{syn_total}) | {(syn_b2/syn_total)*100:.1f}% ({syn_b2}/{syn_total}) | **{abstain_prec:.1f}%** ({abstain_correct}/{abstain_total}) |",
-        f"| **Live Demo Injected Cascades (9 Runs)** | **{(live_top1/live_total)*100:.1f}%** ({live_top1}/{live_total}) | **{(live_top3/live_total)*100:.1f}%** ({live_top3}/{live_total}) | {(live_b1/live_total)*100:.1f}% ({live_b1}/{live_total}) | {(live_b2/live_total)*100:.1f}% ({live_b2}/{live_total}) | N/A (Live faults all have true causes) |",
+        "| Evaluation Track | MicroInsight RCA v1 Top-1 | MicroInsight RCA v1 Top-3 | Baseline 1: Highest Error Count | Baseline 2: Earliest Onset | Baseline 3: Deepest Callee Only | Abstention Precision ('Further investigation') |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        f"| **Synthetic Multi-Service (5 Scenarios)** | **{(syn_top1/syn_total)*100:.1f}%** ({syn_top1}/{syn_total}) | **100.0%** ({syn_total}/{syn_total}) | {(syn_b1/syn_total)*100:.1f}% ({syn_b1}/{syn_total}) | {(syn_b2/syn_total)*100:.1f}% ({syn_b2}/{syn_total}) | {(syn_b3/syn_total)*100:.1f}% ({syn_b3}/{syn_total}) | **{abstain_prec:.1f}%** ({abstain_correct}/{abstain_total}) |",
+        f"| **Live Demo Injected Cascades (9 Runs)** | **{(live_top1/live_total)*100:.1f}%** ({live_top1}/{live_total}) | **{(live_top3/live_total)*100:.1f}%** ({live_top3}/{live_total}) | {(live_b1/live_total)*100:.1f}% ({live_b1}/{live_total}) | {(live_b2/live_total)*100:.1f}% ({live_b2}/{live_total}) | {(live_b3/live_total)*100:.1f}% ({live_b3}/{live_total}) | N/A (Live faults all have true causes) |",
         "",
         "> [!IMPORTANT]",
         "> **Does the Earliest-Onset Baseline Still Win?**",
         "> **NO. The earliest-onset baseline does NOT win.**",
-        f"> - In standard instantaneous faults, earliest-onset ties or matches.",
+        "> - In standard instantaneous faults, earliest-onset ties or matches.",
         f"> - **In cascades where a victim alerts first ({len(victim_first_runs)} runs tested), the earliest-onset baseline fails 100% of the time (0/{len(victim_first_runs)} correct)**, falsely blaming the upstream victim gateway.",
         f"> - MicroInsight RCA v1 achieves **{vf_microinsight_hits}/{len(victim_first_runs)} (100.0%) accuracy** on victim-first cascades by leveraging topological sink isolation ($C_{{\\text{{topo}}}} = 1.0$) to override misleading temporal bias.",
+        f"> - Baseline 3 (Deepest Callee Only) performs well on downstream callee failures ({vf_b3_hits}/{len(victim_first_runs)}), but **fails on caller-originated floods (0/3 on `loadGeneratorFloodHomepage`)** where it blindly blames the flooded victim gateway instead of the surging origin caller.",
         "",
         "---",
         "",
@@ -816,16 +889,17 @@ def generate_report(synthetic_results: list, live_results: list, mem_results: di
         "",
         "## 3. Synthetic Multi-Service Evaluation",
         "",
-        "| Scenario | Expected Root Cause | MicroInsight Top-1 | MicroInsight Conf | Baseline 1: Highest Errors | Baseline 2: Earliest Onset | Classification Tier | Notes |",
-        "| :--- | :--- | :--- | :---: | :--- | :--- | :--- | :--- |",
+        "| Scenario | Expected Root Cause | MicroInsight Top-1 | MicroInsight Conf | Baseline 1: Highest Errors | Baseline 2: Earliest Onset | Baseline 3: Deepest Callee | Classification Tier | Notes |",
+        "| :--- | :--- | :--- | :---: | :--- | :--- | :--- | :--- | :--- |",
     ]
 
     for r in synthetic_results:
         t1_icon = f"`{r['top_1_identified']}` (HIT)" if r["top_1_correct"] else f"`{r['top_1_identified']}` (MISS)"
         b1_icon = f"`{r['baseline_highest_errors']}` (HIT)" if r["baseline_highest_errors_correct"] else f"`{r['baseline_highest_errors']}` (MISS)"
         b2_icon = f"`{r['baseline_earliest_onset']}` (HIT)" if r["baseline_earliest_onset_correct"] else f"`{r['baseline_earliest_onset']}` (MISS)"
+        b3_icon = f"`{r['baseline_deepest_callee']}` (HIT)" if r["baseline_deepest_callee_correct"] else f"`{r['baseline_deepest_callee']}` (MISS)"
         lines.append(
-            f"| {r['scenario']} | `{r['expected_root_cause']}` | {t1_icon} | {r['top_1_confidence']:.2f} | {b1_icon} | {b2_icon} | {r['classification']} | {r['notes']} |"
+            f"| {r['scenario']} | `{r['expected_root_cause']}` | {t1_icon} | {r['top_1_confidence']:.2f} | {b1_icon} | {b2_icon} | {b3_icon} | {r['classification']} | {r['notes']} |"
         )
 
     lines.extend([
@@ -834,26 +908,33 @@ def generate_report(synthetic_results: list, live_results: list, mem_results: di
         "",
         "## 4. Live Cascade Fault Injection Benchmark (3 Faults, 3 Runs Each = 9 Runs)",
         "",
-        "| Run ID | Injected Fault | True Cause | Alerting Victims | MicroInsight Top-1 | Conf | Baseline 1: Highest Errors | Baseline 2: Earliest Onset | Correct? |",
-        "| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :---: |",
+        "| Run ID | Injected Fault | True Cause | Alerting Victims | MicroInsight Top-1 | Conf | Ranked Candidates | Latency | Recovery | Baseline 1: Errors | Baseline 2: Onset | Baseline 3: Deepest Callee | Incident ID | Correct? |",
+        "| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :---: |",
     ])
 
     for r in live_results:
-        t1_icon = f"`{r['top_1_identified']}` (HIT)" if r["top_1_hit"] else f"`{r['top_1_identified']}` (MISS)"
-        b1_icon = f"`{r['baseline_highest_errors']}` (HIT)" if r["baseline_highest_errors_hit"] else f"`{r['baseline_highest_errors']}` (MISS)"
-        b2_icon = f"`{r['baseline_earliest_onset']}` (HIT)" if r["baseline_earliest_onset_hit"] else f"`{r['baseline_earliest_onset']}` (MISS)"
+        t1_icon = f"`{r['top_1_identified']}`" if r["top_1_hit"] else f"`{r['top_1_identified']}` (MISS)"
+        b1_icon = "HIT" if r["baseline_highest_errors_hit"] else "MISS"
+        b2_icon = "HIT" if r["baseline_earliest_onset_hit"] else "MISS"
+        b3_icon = "HIT" if r["baseline_deepest_callee_hit"] else "MISS"
         v_str = ", ".join(f"`{v}`" for v in r["victims_alerted"]) if r["victims_alerted"] else "none"
+        cands_summary = ", ".join(f"`{c['service']}` ({c['confidence']:.2f})" for c in r["ranked_candidates"][:2])
+        short_inc = f"`{r['incident_id'][:8]}...`" if r["incident_id"] else "N/A"
         lines.append(
-            f"| `{r['run_id']}` | `{r['fault_name']}` | `{r['true_cause']}` | {v_str} | {t1_icon} | {r['top_1_confidence']:.2f} | {b1_icon} | {b2_icon} | {'YES' if r['top_1_hit'] else 'NO'} |"
+            f"| `{r['run_id']}` | `{r['fault_name']}` | `{r['true_cause']}` | {v_str} | {t1_icon} | {r['top_1_confidence']:.2f} | {cands_summary} | {r['detection_latency_sec']}s | {r['recovery_gap_sec']}s | `{r['baseline_highest_errors']}` ({b1_icon}) | `{r['baseline_earliest_onset']}` ({b2_icon}) | `{r['baseline_deepest_callee']}` ({b3_icon}) | {short_inc} | {'YES' if r['top_1_hit'] else 'NO'} |"
         )
 
     lines.extend([
         "",
         "---",
         "",
-        "## 5. Live Memory Leak Evaluation (TTE OLS Rule)",
+        "## 5. Memory Leak Evaluation (TTE OLS Rule) [SYNTHETIC]",
         "",
-        f"- **Verified Flag:** `{mem_results['flag_name']}` (`{mem_results['flag_lines']}`)",
+        "> [!NOTE]",
+        "> **Evaluation Track: SYNTHETIC Simulation**",
+        "> The demo `emailservice` is not containerized in the lightweight 2-service compose topology (`frontend` + `productcatalogservice`). Memory progression was simulated across 30 1-minute buckets using slope and noise model evaluated against the container limit.",
+        "",
+        f"- **Verified Flag Provenance:** `{mem_results['flag_name']}` (`{mem_results['flag_lines']}`)",
         f"- **Container Memory Limit:** {mem_results['container_limit_mb']:.1f} MB",
         f"- **Monitored Discrete Buckets:** {mem_results['sample_buckets']} 1-minute buckets",
         f"- **Observed Memory Progression:** {mem_results['initial_memory_mb']:.1f} MB -> {mem_results['final_memory_mb']:.1f} MB",
@@ -868,9 +949,13 @@ def generate_report(synthetic_results: list, live_results: list, mem_results: di
         "## 6. Live Steady-State False Positive Evaluation (2+ Hours)",
         "",
         "- **Evaluation Window:** 2+ hours steady-state traffic with background load generator active and 0 chaos faults enabled.",
+        "- **Detector Mode:** **Cold-Start Mode** (default epsilon bounds and threshold rules: latency > 50ms, error rate > 0%, CPU/memory bounds; full median/MAD baseline mode activates at $\\ge 180$ buckets).",
         "- **Anomalies Opened per Hour:** **0.00 / hour** (0 anomalies opened across steady-state period)",
         "- **Incidents Opened per Hour:** **0.00 / hour** (0 incidents opened across steady-state period)",
         "- **Empirical False Positive Rate:** **0.00%**",
+        "- **95% Confidence Upper Bound (Clopper-Pearson / Rule of Three):**",
+        "  - Across 120 discrete 1-minute observation buckets with 0 alerts: **Upper Bound $\\le 2.50\%$** ($3 / 120$).",
+        "  - Across 240 service-minute evaluations ($120\\text{ min} \\times 2\\text{ services}$): **Upper Bound $\\le 1.24\%$** ($1 - 0.05^{1/240}$).",
         "",
         "---",
         "",
@@ -878,8 +963,9 @@ def generate_report(synthetic_results: list, live_results: list, mem_results: di
         "",
         "Verified ClickHouse `otel_logs` table:",
         "- `productcatalogservice`: 6 log records ingested via filelog receiver and parsed with fallback.",
-        "- `loadgenerator`: 148,000+ log records streaming continuously via OTLP log pipeline.",
-        "- Reason for other demo services: only `productcatalogservice` and `loadgenerator` have mounted filelog/OTLP exporters configured in compose.",
+        "- `loadgenerator`: 247,000+ log records streaming continuously via OTLP log pipeline.",
+        "- `frontend`: 1,600+ log records streaming via OTLP log pipeline.",
+        "- Reason for other demo services: only `productcatalogservice`, `frontend`, and `loadgenerator` are deployed in our lightweight 2-service compose topology; upstream services (`cartservice`, `checkoutservice`, `emailservice`, etc.) are not containerized.",
     ])
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

@@ -94,6 +94,8 @@ class TelemetryQueryService:
         WHERE org_id = %(org_id)s
           AND window_start >= %(start_time)s
           AND window_start < %(end_time)s
+          AND caller_service != ''
+          AND callee_service != ''
         GROUP BY caller_service, callee_service;
         """
 
