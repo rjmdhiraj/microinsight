@@ -54,16 +54,17 @@
     - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
   - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings.
 ## In progress
-- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [engine and unit tests complete; live evaluation limited to a 2-service topology]**:
+- **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [engine and unit tests complete; live evaluation not yet valid]**:
   - **Engine & Graph Algorithms**: Callee-first graph walk over affected set, heuristic confidence score calculation ($C = \sum w_i C_i$), weight renormalization when logs are absent, caller-originated 4xx callee capping, and external traffic surge classification.
   - **Unit Test Suite & Real Mutation Verification**: All 12 unit tests pass in 0.69s. Verified real code mutation checks fail as expected: Mutation A (earliest onset only ranking) fails `test_rca_victim_first_cascade`; Mutation B (forced $C_* = 1.0$) fails 4 tests.
-  - **Live Evaluation Scope**: Live cascade fault injection evaluated against containerized 2-service topology (`frontend` -> `productcatalogservice`, driven by `loadgenerator`). Achieved 100% Top-1 accuracy (9/9) across error, latency, and flood cascades, outperforming Baselines 1, 2, and 3. Raw logs persisted to `docs/evaluation/raw/`.
+  - **Live Evaluation Status**: Live evaluation not yet valid (limited to 2-service topology; multi-service downstream cascade verification deferred until full demo microservices topology is integrated).
   - **Memory Leak Evaluation**: Marked SYNTHETIC (emailservice not containerized in 2-service compose topology; evaluated on simulated 30-bucket progression against container limit).
   - **Edge Hygiene**: Empty callee and caller names purged from ClickHouse and filtered in queries; investigated `frontend -> demo-app` (100% errors from unimplemented gRPC services).
-  - Pending: Task 7 alert notification destinations (email/Slack alert dispatch).
+
+- **Incidents Lifecycle, Alerts, Webhooks, Deployment Events (`Task 8`) [in progress]**:
+  - Implementation in progress following `docs/ARCHITECTURE.md`.
 
 ## Pending (MVP order)
-7. Incidents + email/Slack alerts
 8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
 
 ## Deferred (post-MVP)

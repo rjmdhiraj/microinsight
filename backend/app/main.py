@@ -1,7 +1,7 @@
 import asyncio
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from typing import Dict, List, Optional
 from fastapi import FastAPI, Response, status, Depends, HTTPException, Query
@@ -17,6 +17,7 @@ from app.api.auth import router as auth_router
 from app.api.orgs import router as orgs_router, onboarding_router
 from app.api.apikeys import router as apikeys_router
 from app.core.auth import get_current_session, AuthenticatedSession, tenant_transaction
+from app.core.lifecycle import auto_resolve_cleared_incidents
 from app.query.telemetry import telemetry_query_service
 from app.schemas import (
     ServiceItem,
@@ -37,6 +38,12 @@ from app.schemas import (
     IncidentListResponse,
     IncidentDetailResponse,
     OverviewSeriesResponse,
+)
+from app.schemas.incidents import (
+    IncidentStatusUpdateRequest,
+    IncidentAssignRequest,
+    IncidentEventItem,
+    IncidentTimelineResponse,
 )
 
 
@@ -391,7 +398,7 @@ async def get_incident_detail(
             """
             SELECT i.id, i.title, i.status, i.severity, i.confidence_score, i.summary,
                    i.hypothesis, i.inferred_hypothesis, i.recommendations,
-                   i.started_at, i.resolved_at, s.name AS root_service_name
+                   i.started_at, i.resolved_at, i.assigned_user_id, s.name AS root_service_name
             FROM incidents i
             LEFT JOIN services s ON s.id = i.root_service_id
             WHERE i.id = $1 AND i.org_id = $2;
@@ -429,13 +436,39 @@ async def get_incident_detail(
             uuid.UUID(session.org_id)
         )
 
-    # Process evidence items
+    # Process evidence items with capping per evidence_type (top 5 per type, with counts for rest)
     evidence_items = []
     supporting_logs = []
     relevant_traces_set = set()
+    evidence_type_counts: Dict[str, int] = {}
+    evidence_type_stored: Dict[str, int] = {}
 
     for er in evidence_rows:
         etype = er["evidence_type"]
+        evidence_type_counts[etype] = evidence_type_counts.get(etype, 0) + 1
+
+        pref = er["payload_reference"] or {}
+        if isinstance(pref, str):
+            pref = json.loads(pref)
+        pref_str = {k: str(v) for k, v in pref.items()}
+
+        if "trace_id" in pref and pref["trace_id"]:
+            relevant_traces_set.add(str(pref["trace_id"]))
+
+        src = er["source"]
+        if src == "log":
+            supporting_logs.append({
+                "timestamp": str(pref.get("timestamp", "")),
+                "severity": str(pref.get("severity", "ERROR")),
+                "body": str(er["description"]),
+                "trace_id": str(pref.get("trace_id", "")),
+            })
+
+        # Cap items included in detailed evidence list to 5 per evidence_type
+        if evidence_type_stored.get(etype, 0) >= 5:
+            continue
+        evidence_type_stored[etype] = evidence_type_stored.get(etype, 0) + 1
+
         ev_type_enum = EvidenceType.observed_fact
         if etype == "correlated_evidence":
             ev_type_enum = EvidenceType.correlated_evidence
@@ -444,7 +477,6 @@ async def get_incident_detail(
         elif etype == "suggested_remediation":
             ev_type_enum = EvidenceType.suggested_remediation
 
-        src = er["source"]
         src_enum = EvidenceSource.graph
         if src == "metric":
             src_enum = EvidenceSource.metric
@@ -452,23 +484,6 @@ async def get_incident_detail(
             src_enum = EvidenceSource.log
         elif src == "trace":
             src_enum = EvidenceSource.trace
-
-        pref = er["payload_reference"] or {}
-        if isinstance(pref, str):
-            pref = json.loads(pref)
-
-        pref_str = {k: str(v) for k, v in pref.items()}
-
-        if "trace_id" in pref and pref["trace_id"]:
-            relevant_traces_set.add(str(pref["trace_id"]))
-
-        if src == "log":
-            supporting_logs.append({
-                "timestamp": str(pref.get("timestamp", "")),
-                "severity": str(pref.get("severity", "ERROR")),
-                "body": str(er["description"]),
-                "trace_id": str(pref.get("trace_id", "")),
-            })
 
         evidence_items.append(
             EvidenceItem(
@@ -481,6 +496,14 @@ async def get_incident_detail(
                 payload_reference=pref_str,
             )
         )
+
+    # Build evidence counts summary
+    evidence_counts: Dict[str, int] = {}
+    for etype, total in evidence_type_counts.items():
+        evidence_counts[f"{etype}_total"] = total
+        evidence_counts[f"{etype}_stored"] = evidence_type_stored.get(etype, 0)
+    evidence_counts["total_observed"] = len(evidence_rows)
+    evidence_counts["total_stored"] = len(evidence_items)
 
     related_anomalies = []
     affected_services_set = set()
@@ -576,7 +599,439 @@ async def get_incident_detail(
         related_anomalies=related_anomalies,
         supporting_logs=supporting_logs,
         relevant_traces=sorted(list(relevant_traces_set)),
+        assigned_user_id=str(inc["assigned_user_id"]) if inc["assigned_user_id"] else None,
+        evidence_counts=evidence_counts,
     )
+
+
+VALID_STATUS_TRANSITIONS = {
+    IncidentStatus.open: {IncidentStatus.acknowledged, IncidentStatus.resolved},
+    IncidentStatus.acknowledged: {IncidentStatus.open, IncidentStatus.resolved},
+    IncidentStatus.resolved: {IncidentStatus.open},
+}
+
+
+@app.patch(
+    "/api/v1/incidents/{incident_id}/status",
+    response_model=IncidentItem,
+    tags=["Incidents & RCA"],
+    summary="Update incident workflow status with state machine enforcement"
+)
+async def update_incident_status(
+    incident_id: str,
+    req: IncidentStatusUpdateRequest,
+    session: AuthenticatedSession = Depends(get_current_session)
+):
+    """
+    Enforces incident state machine transitions:
+    - open -> acknowledged, resolved
+    - acknowledged -> resolved, open
+    - resolved -> open (reopen)
+    Rejects invalid transitions and self-transitions with 409 Conflict.
+    Writes an audit entry to incident_events.
+    """
+    try:
+        inc_uuid = uuid.UUID(incident_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid UUID '{incident_id}'")
+
+    async with tenant_transaction(session.org_id) as conn:
+        inc = await conn.fetchrow(
+            """
+            SELECT i.id, i.title, i.status, i.severity, i.confidence_score, i.started_at, i.resolved_at,
+                   s.name AS root_service_name
+            FROM incidents i
+            LEFT JOIN services s ON s.id = i.root_service_id
+            WHERE i.id = $1 AND i.org_id = $2;
+            """,
+            inc_uuid,
+            uuid.UUID(session.org_id)
+        )
+        if not inc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Incident '{incident_id}' not found")
+
+        current_status_str = inc["status"]
+        try:
+            current_status = IncidentStatus(current_status_str)
+        except ValueError:
+            current_status = IncidentStatus.open
+
+        if current_status == req.status:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Incident is already in '{current_status.value}' status"
+            )
+
+        allowed = VALID_STATUS_TRANSITIONS.get(current_status, set())
+        if req.status not in allowed:
+            allowed_names = sorted([s.value for s in allowed])
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot transition incident from '{current_status.value}' to '{req.status.value}'. Allowed transitions: {allowed_names}"
+            )
+
+        now_utc = datetime.now(timezone.utc)
+        resolved_at_val = inc["resolved_at"]
+        if req.status == IncidentStatus.resolved:
+            resolved_at_val = now_utc
+            await conn.execute(
+                """
+                UPDATE incidents
+                SET status = 'resolved', resolved_at = $1, updated_at = $1
+                WHERE id = $2 AND org_id = $3;
+                """,
+                now_utc,
+                inc_uuid,
+                uuid.UUID(session.org_id)
+            )
+        elif current_status == IncidentStatus.resolved and req.status == IncidentStatus.open:
+            resolved_at_val = None
+            await conn.execute(
+                """
+                UPDATE incidents
+                SET status = 'open', resolved_at = NULL, updated_at = $1
+                WHERE id = $2 AND org_id = $3;
+                """,
+                now_utc,
+                inc_uuid,
+                uuid.UUID(session.org_id)
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE incidents
+                SET status = $1, updated_at = $2
+                WHERE id = $3 AND org_id = $4;
+                """,
+                req.status.value,
+                now_utc,
+                inc_uuid,
+                uuid.UUID(session.org_id)
+            )
+
+        # Insert audit row into incident_events
+        desc = f"Status changed from {current_status.value} to {req.status.value}"
+        if req.notes:
+            desc += f": {req.notes}"
+        payload_data = {
+            "from_status": current_status.value,
+            "to_status": req.status.value,
+            "notes": req.notes,
+        }
+        await conn.execute(
+            """
+            INSERT INTO incident_events (
+                id, org_id, incident_id, event_type, actor_user_id, description, payload, created_at
+            ) VALUES (
+                gen_random_uuid(), $1, $2, 'status_change', $3, $4, $5::jsonb, $6
+            );
+            """,
+            uuid.UUID(session.org_id),
+            inc_uuid,
+            uuid.UUID(session.user_id) if session.user_id else None,
+            desc,
+            json.dumps(payload_data),
+            now_utc
+        )
+
+        # Get affected services for item response
+        aff_rows = await conn.fetch(
+            """
+            SELECT s.name AS service_name
+            FROM incident_anomalies ia
+            JOIN services s ON s.id = ia.service_id
+            WHERE ia.incident_id = $1 AND ia.org_id = $2;
+            """,
+            inc_uuid,
+            uuid.UUID(session.org_id)
+        )
+        affected = [r["service_name"] for r in aff_rows]
+        root_name = inc["root_service_name"] or (affected[0] if affected else "unknown")
+        if root_name not in affected:
+            affected = [root_name] + affected
+
+        conf = float(inc["confidence_score"] or 0.0)
+        conf_label = "High Confidence" if conf >= 0.65 else ("Moderate Confidence" if conf >= 0.40 else "Further investigation required")
+        sev_val = IncidentSeverity.critical if inc["severity"] in ("critical", "P1") else (
+            IncidentSeverity.major if inc["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
+        )
+
+        return IncidentItem(
+            id=str(inc["id"]),
+            title=inc["title"],
+            status=req.status,
+            severity=sev_val,
+            root_cause_service=root_name,
+            confidence=conf,
+            confidence_label=conf_label,
+            affected_services=affected,
+            started_at=inc["started_at"].isoformat() if inc["started_at"] else "",
+            resolved_at=resolved_at_val.isoformat() if resolved_at_val else None,
+        )
+
+
+@app.patch(
+    "/api/v1/incidents/{incident_id}/assign",
+    response_model=IncidentItem,
+    tags=["Incidents & RCA"],
+    summary="Assign or unassign an incident to an organization member"
+)
+async def assign_incident(
+    incident_id: str,
+    req: IncidentAssignRequest,
+    session: AuthenticatedSession = Depends(get_current_session)
+):
+    """
+    Assigns an incident to an active organization member or unassigns it.
+    Rejects assignees from other organizations or non-existent users with 400 Bad Request.
+    Writes an audit entry to incident_events.
+    """
+    try:
+        inc_uuid = uuid.UUID(incident_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid UUID '{incident_id}'")
+
+    async with tenant_transaction(session.org_id) as conn:
+        inc = await conn.fetchrow(
+            """
+            SELECT i.id, i.title, i.status, i.severity, i.confidence_score, i.started_at, i.resolved_at,
+                   i.assigned_user_id, s.name AS root_service_name
+            FROM incidents i
+            LEFT JOIN services s ON s.id = i.root_service_id
+            WHERE i.id = $1 AND i.org_id = $2;
+            """,
+            inc_uuid,
+            uuid.UUID(session.org_id)
+        )
+        if not inc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Incident '{incident_id}' not found")
+
+        now_utc = datetime.now(timezone.utc)
+        user_uuid: Optional[uuid.UUID] = None
+
+        if req.assigned_user_id:
+            try:
+                user_uuid = uuid.UUID(req.assigned_user_id)
+            except ValueError:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid UUID '{req.assigned_user_id}'")
+
+            # Validate membership in organization
+            is_member = await conn.fetchval(
+                """
+                SELECT 1 FROM organization_members
+                WHERE org_id = $1 AND user_id = $2;
+                """,
+                uuid.UUID(session.org_id),
+                user_uuid
+            )
+            if not is_member:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Assignee must be an active member of the organization"
+                )
+
+            # Update incidents table
+            await conn.execute(
+                """
+                UPDATE incidents
+                SET assigned_user_id = $1, updated_at = $2
+                WHERE id = $3 AND org_id = $4;
+                """,
+                user_uuid,
+                now_utc,
+                inc_uuid,
+                uuid.UUID(session.org_id)
+            )
+
+            # Upsert into incident_assignments
+            await conn.execute(
+                """
+                INSERT INTO incident_assignments (
+                    id, org_id, incident_id, assigned_to_user_id, assigned_by_user_id, assigned_at
+                ) VALUES (
+                    gen_random_uuid(), $1, $2, $3, $4, $5
+                ) ON CONFLICT (incident_id) DO UPDATE SET
+                    assigned_to_user_id = EXCLUDED.assigned_to_user_id,
+                    assigned_by_user_id = EXCLUDED.assigned_by_user_id,
+                    assigned_at = EXCLUDED.assigned_at;
+                """,
+                uuid.UUID(session.org_id),
+                inc_uuid,
+                user_uuid,
+                uuid.UUID(session.user_id) if session.user_id else None,
+                now_utc
+            )
+
+            # Write event
+            await conn.execute(
+                """
+                INSERT INTO incident_events (
+                    id, org_id, incident_id, event_type, actor_user_id, description, payload, created_at
+                ) VALUES (
+                    gen_random_uuid(), $1, $2, 'assigned', $3, $4, $5::jsonb, $6
+                );
+                """,
+                uuid.UUID(session.org_id),
+                inc_uuid,
+                uuid.UUID(session.user_id) if session.user_id else None,
+                f"Incident assigned to user {req.assigned_user_id}",
+                json.dumps({"assigned_user_id": str(req.assigned_user_id)}),
+                now_utc
+            )
+        else:
+            # Unassign
+            await conn.execute(
+                """
+                UPDATE incidents
+                SET assigned_user_id = NULL, updated_at = $1
+                WHERE id = $2 AND org_id = $3;
+                """,
+                now_utc,
+                inc_uuid,
+                uuid.UUID(session.org_id)
+            )
+
+            await conn.execute(
+                """
+                DELETE FROM incident_assignments
+                WHERE incident_id = $1 AND org_id = $2;
+                """,
+                inc_uuid,
+                uuid.UUID(session.org_id)
+            )
+
+            await conn.execute(
+                """
+                INSERT INTO incident_events (
+                    id, org_id, incident_id, event_type, actor_user_id, description, payload, created_at
+                ) VALUES (
+                    gen_random_uuid(), $1, $2, 'unassigned', $3, 'Incident unassigned', '{"assigned_user_id": null}'::jsonb, $4
+                );
+                """,
+                uuid.UUID(session.org_id),
+                inc_uuid,
+                uuid.UUID(session.user_id) if session.user_id else None,
+                now_utc
+            )
+
+        # Get affected services for item response
+        aff_rows = await conn.fetch(
+            """
+            SELECT s.name AS service_name
+            FROM incident_anomalies ia
+            JOIN services s ON s.id = ia.service_id
+            WHERE ia.incident_id = $1 AND ia.org_id = $2;
+            """,
+            inc_uuid,
+            uuid.UUID(session.org_id)
+        )
+        affected = [r["service_name"] for r in aff_rows]
+        root_name = inc["root_service_name"] or (affected[0] if affected else "unknown")
+        if root_name not in affected:
+            affected = [root_name] + affected
+
+        conf = float(inc["confidence_score"] or 0.0)
+        conf_label = "High Confidence" if conf >= 0.65 else ("Moderate Confidence" if conf >= 0.40 else "Further investigation required")
+        status_val = IncidentStatus(inc["status"]) if inc["status"] in ("open", "acknowledged", "resolved") else IncidentStatus.open
+        sev_val = IncidentSeverity.critical if inc["severity"] in ("critical", "P1") else (
+            IncidentSeverity.major if inc["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
+        )
+
+        return IncidentItem(
+            id=str(inc["id"]),
+            title=inc["title"],
+            status=status_val,
+            severity=sev_val,
+            root_cause_service=root_name,
+            confidence=conf,
+            confidence_label=conf_label,
+            affected_services=affected,
+            started_at=inc["started_at"].isoformat() if inc["started_at"] else "",
+            resolved_at=inc["resolved_at"].isoformat() if inc["resolved_at"] else None,
+        )
+
+
+@app.get(
+    "/api/v1/incidents/{incident_id}/timeline",
+    response_model=IncidentTimelineResponse,
+    tags=["Incidents & RCA"],
+    summary="Get chronological incident timeline with audit events"
+)
+async def get_incident_timeline(
+    incident_id: str,
+    session: AuthenticatedSession = Depends(get_current_session)
+):
+    """Returns chronological audit timeline for an incident including status changes and assignments."""
+    try:
+        inc_uuid = uuid.UUID(incident_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid UUID '{incident_id}'")
+
+    async with tenant_transaction(session.org_id) as conn:
+        inc_exists = await conn.fetchval(
+            "SELECT 1 FROM incidents WHERE id = $1 AND org_id = $2;",
+            inc_uuid,
+            uuid.UUID(session.org_id)
+        )
+        if not inc_exists:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Incident '{incident_id}' not found")
+
+        event_rows = await conn.fetch(
+            """
+            SELECT ie.id, ie.incident_id, ie.event_type, ie.actor_user_id, ie.description,
+                   ie.payload, ie.created_at, u.email AS actor_email
+            FROM incident_events ie
+            LEFT JOIN users u ON u.id = ie.actor_user_id
+            WHERE ie.incident_id = $1 AND ie.org_id = $2
+            ORDER BY ie.created_at ASC;
+            """,
+            inc_uuid,
+            uuid.UUID(session.org_id)
+        )
+
+    items = []
+    for r in event_rows:
+        payload_data = r["payload"]
+        if isinstance(payload_data, str):
+            try:
+                payload_data = json.loads(payload_data)
+            except Exception:
+                payload_data = {}
+        elif not isinstance(payload_data, dict):
+            payload_data = {}
+
+        items.append(
+            IncidentEventItem(
+                id=str(r["id"]),
+                incident_id=str(r["incident_id"]),
+                event_type=r["event_type"],
+                actor_id=str(r["actor_user_id"]) if r["actor_user_id"] else None,
+                actor_email=r["actor_email"],
+                data=payload_data,
+                created_at=r["created_at"].isoformat() if r["created_at"] else "",
+            )
+        )
+
+    return IncidentTimelineResponse(
+        incident_id=str(inc_uuid),
+        events=items,
+        total=len(items)
+    )
+
+
+@app.post(
+    "/api/v1/incidents/auto-resolve",
+    tags=["Incidents & RCA"],
+    summary="Evaluate and auto-resolve cleared incidents based on hysteresis"
+)
+async def trigger_auto_resolve(
+    quiet_minutes: int = Query(15, ge=1, le=1440),
+    session: AuthenticatedSession = Depends(get_current_session)
+):
+    """Auto-resolves open/acknowledged incidents whose linked services have stayed anomaly-free for quiet_minutes."""
+    async with tenant_transaction(session.org_id) as conn:
+        resolved = await auto_resolve_cleared_incidents(conn, session.org_id, quiet_minutes=quiet_minutes)
+    return {"resolved_incident_ids": [str(rid) for rid in resolved], "total_resolved": len(resolved)}
 
 
 @app.get(

@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 from app.schemas.anomalies import AnomalyItem
 
@@ -81,8 +81,35 @@ class IncidentDetailResponse(IncidentItem):
     related_anomalies: List[AnomalyItem] = Field(default_factory=list, description="Statistical anomalies linked to this incident")
     supporting_logs: List[Dict[str, str]] = Field(default_factory=list, description="Top correlated error logs")
     relevant_traces: List[str] = Field(default_factory=list, description="Exemplar trace IDs illustrating failure path")
+    assigned_user_id: Optional[str] = Field(None, description="User ID of current assignee")
+    evidence_counts: Optional[Dict[str, int]] = Field(default_factory=dict, description="Total evidence counts and stored caps")
 
 
 class IncidentListResponse(BaseModel):
     incidents: List[IncidentItem]
+    total: int
+
+
+class IncidentStatusUpdateRequest(BaseModel):
+    status: IncidentStatus = Field(..., description="Target status ('open', 'acknowledged', 'resolved')")
+    notes: Optional[str] = Field(None, max_length=1000, description="Optional transition note or reason")
+
+
+class IncidentAssignRequest(BaseModel):
+    assigned_user_id: Optional[str] = Field(None, description="UUID of assignee in organization, or null to unassign")
+
+
+class IncidentEventItem(BaseModel):
+    id: str = Field(..., description="Unique event ID")
+    incident_id: str = Field(..., description="Parent incident ID")
+    event_type: str = Field(..., description="Event type: 'created', 'status_change', 'assigned', 'unassigned', 'auto_resolved', 'regrouped', 'comment'")
+    actor_id: Optional[str] = Field(None, description="User ID of acting user, or null if system-generated")
+    actor_email: Optional[str] = Field(None, description="Email of acting user")
+    data: Dict[str, Any] = Field(default_factory=dict, description="Contextual event payload")
+    created_at: str = Field(..., description="ISO 8601 creation timestamp")
+
+
+class IncidentTimelineResponse(BaseModel):
+    incident_id: str
+    events: List[IncidentEventItem]
     total: int

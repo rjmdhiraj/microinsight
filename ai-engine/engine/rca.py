@@ -73,6 +73,7 @@ class RCADiagnosis:
     hypothesis: str
     recommendations: List[str]
     incident_id: Optional[str] = None
+    evidence_counts: Dict[str, int] = field(default_factory=dict)
 
 
 def is_inferred_node(name: str) -> bool:
@@ -167,7 +168,7 @@ class RCAEngine:
         top_candidate = ranked_candidates[0]
 
         # 4. Generate multi-tiered evidence
-        evidence_list, supporting_logs, relevant_traces = await self._generate_evidence(
+        evidence_list, supporting_logs, relevant_traces, evidence_counts = await self._generate_evidence(
             ch_client, org_id, top_candidate, ranked_candidates, affected_graph, window_start, window_end
         )
 
@@ -194,6 +195,7 @@ class RCAEngine:
             summary=summary,
             hypothesis=hypothesis,
             recommendations=recommendations,
+            evidence_counts=evidence_counts,
         )
 
         # 6. Group and persist incident in PostgreSQL
@@ -717,7 +719,7 @@ class RCAEngine:
         affected_graph: Dict[str, Set[str]],
         window_start: datetime,
         window_end: datetime,
-    ) -> Tuple[List[EvidenceRecord], List[Dict[str, Any]], List[str]]:
+    ) -> Tuple[List[EvidenceRecord], List[Dict[str, Any]], List[str], Dict[str, int]]:
         """
         Generates structured multi-tiered evidence containing real, retrievable ClickHouse trace IDs and logs:
         - Tier 1: Observed Facts
@@ -914,7 +916,24 @@ class RCAEngine:
                 )
             )
 
-        return evidence, supporting_logs, relevant_traces
+        # Cap evidence records to 5 per type and track counts
+        MAX_EVIDENCE_PER_TYPE = 5
+        evidence_counts: Dict[str, int] = {}
+        capped_evidence: List[EvidenceRecord] = []
+        by_type: Dict[str, List[EvidenceRecord]] = {}
+        for ev in evidence:
+            by_type.setdefault(ev.evidence_type, []).append(ev)
+
+        for etype, items in by_type.items():
+            evidence_counts[f"{etype}_total"] = len(items)
+            capped = items[:MAX_EVIDENCE_PER_TYPE]
+            evidence_counts[f"{etype}_stored"] = len(capped)
+            capped_evidence.extend(capped)
+
+        evidence_counts["total_observed"] = len(evidence)
+        evidence_counts["total_stored"] = len(capped_evidence)
+
+        return capped_evidence, supporting_logs, relevant_traces, evidence_counts
 
     def _generate_summary(self, top_candidate: RCACandidate, affected_set: Set[str]) -> str:
         cascade_count = len(affected_set) - 1
@@ -969,7 +988,7 @@ class RCAEngine:
         """
         window_10m = target_bucket - timedelta(minutes=10)
 
-        # Search for open incident for this org within 10 minutes
+        # Search for incident for this org within 10 minutes (open, acknowledged, or recently resolved)
         existing_rows = await conn.fetch(
             """
             SELECT i.id, i.started_at, i.status, i.confidence_score, i.title,
@@ -977,15 +996,16 @@ class RCAEngine:
             FROM incidents i
             LEFT JOIN incident_anomalies ia ON ia.incident_id = i.id
             WHERE i.org_id = $1
-              AND i.status IN ('open', 'acknowledged')
+              AND (i.status IN ('open', 'acknowledged') OR (i.status = 'resolved' AND i.resolved_at >= $2))
               AND i.updated_at >= $2
-            GROUP BY i.id;
+            GROUP BY i.id, i.started_at, i.status, i.confidence_score, i.title;
             """,
             org_id,
             window_10m,
         )
 
         matched_incident_id: Optional[uuid.UUID] = None
+        matched_status: Optional[str] = None
         current_service_ids = {
             diagnosis.root_cause_service_id
         } | {
@@ -998,6 +1018,7 @@ class RCAEngine:
             # If any service overlaps, group into this incident
             if inc_sids.intersection(current_service_ids):
                 matched_incident_id = row["id"]
+                matched_status = row["status"]
                 break
 
         now_utc = datetime.now(timezone.utc)
@@ -1009,33 +1030,91 @@ class RCAEngine:
             "confidence_breakdown": top_cand.confidence_breakdown if top_cand else {},
             "weights": top_cand.weights_used if top_cand else {},
             "confidence": diagnosis.confidence,
+            "evidence_counts": diagnosis.evidence_counts,
         })
 
         if matched_incident_id:
-            # Update existing incident
-            await conn.execute(
-                """
-                UPDATE incidents
-                SET confidence_score = $1,
-                    summary = $2,
-                    hypothesis = $3,
-                    inferred_hypothesis = $4,
-                    recommendations = $5,
-                    severity = $6,
-                    updated_at = $7
-                WHERE id = $8;
-                """,
-                diagnosis.confidence,
-                diagnosis.summary,
-                diagnosis.hypothesis,
-                inferred_payload,
-                json.dumps(diagnosis.recommendations),
-                severity,
-                now_utc,
-                matched_incident_id,
-            )
             incident_id = matched_incident_id
-            logger.info(f"Grouped anomalies into existing open incident {incident_id} (10m window)")
+            if matched_status == "resolved":
+                # Reopen recently resolved incident and regroup
+                await conn.execute(
+                    """
+                    UPDATE incidents
+                    SET status = 'open',
+                        resolved_at = NULL,
+                        confidence_score = $1,
+                        summary = $2,
+                        hypothesis = $3,
+                        inferred_hypothesis = $4,
+                        recommendations = $5,
+                        severity = $6,
+                        updated_at = $7
+                    WHERE id = $8;
+                    """,
+                    diagnosis.confidence,
+                    diagnosis.summary,
+                    diagnosis.hypothesis,
+                    inferred_payload,
+                    json.dumps(diagnosis.recommendations),
+                    severity,
+                    now_utc,
+                    matched_incident_id,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO incident_events (
+                        id, org_id, incident_id, event_type, actor_user_id, description, payload, created_at
+                    ) VALUES (
+                        gen_random_uuid(), $1, $2, 'regrouped', NULL,
+                        'Incident reopened and regrouped with new incoming cascade anomalies',
+                        $3::jsonb, $4
+                    );
+                    """,
+                    org_id,
+                    matched_incident_id,
+                    json.dumps({"reopened": True, "anomalies_count": sum(len(v) for v in anomaly_ids.values())}),
+                    now_utc
+                )
+                logger.info(f"Reopened and regrouped into resolved incident {incident_id} (10m window)")
+            else:
+                # Update existing open/acknowledged incident
+                await conn.execute(
+                    """
+                    UPDATE incidents
+                    SET confidence_score = $1,
+                        summary = $2,
+                        hypothesis = $3,
+                        inferred_hypothesis = $4,
+                        recommendations = $5,
+                        severity = $6,
+                        updated_at = $7
+                    WHERE id = $8;
+                    """,
+                    diagnosis.confidence,
+                    diagnosis.summary,
+                    diagnosis.hypothesis,
+                    inferred_payload,
+                    json.dumps(diagnosis.recommendations),
+                    severity,
+                    now_utc,
+                    matched_incident_id,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO incident_events (
+                        id, org_id, incident_id, event_type, actor_user_id, description, payload, created_at
+                    ) VALUES (
+                        gen_random_uuid(), $1, $2, 'regrouped', NULL,
+                        'Incident regrouped with new cascade anomalies',
+                        $3::jsonb, $4
+                    );
+                    """,
+                    org_id,
+                    matched_incident_id,
+                    json.dumps({"reopened": False, "anomalies_count": sum(len(v) for v in anomaly_ids.values())}),
+                    now_utc
+                )
+                logger.info(f"Grouped anomalies into existing open incident {incident_id} (10m window)")
         else:
             # Create new incident
             title = f"High error rate / latency on {diagnosis.root_cause_service}"
@@ -1105,8 +1184,27 @@ class RCAEngine:
                     now_utc,
                 )
 
-        # Insert new evidence items into incident_evidence
+        # Count existing evidence per type for this incident
+        existing_ev_counts: Dict[str, int] = {}
+        ev_count_rows = await conn.fetch(
+            """
+            SELECT evidence_type, count(*) AS cnt
+            FROM incident_evidence
+            WHERE incident_id = $1 AND org_id = $2
+            GROUP BY evidence_type;
+            """,
+            incident_id,
+            org_id
+        )
+        for r in ev_count_rows:
+            existing_ev_counts[r["evidence_type"]] = r["cnt"]
+
+        # Insert new evidence items into incident_evidence up to cap (5 per type)
+        MAX_EVIDENCE_PER_TYPE = 5
         for ev in diagnosis.evidence:
+            curr_cnt = existing_ev_counts.get(ev.evidence_type, 0)
+            if curr_cnt >= MAX_EVIDENCE_PER_TYPE:
+                continue
             await conn.execute(
                 """
                 INSERT INTO incident_evidence (
@@ -1128,5 +1226,6 @@ class RCAEngine:
                 ev.observed_at or now_utc,
                 now_utc,
             )
+            existing_ev_counts[ev.evidence_type] = curr_cnt + 1
 
         return incident_id
