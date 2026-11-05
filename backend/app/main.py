@@ -16,8 +16,10 @@ from app.api.ingest import router as ingest_router
 from app.api.auth import router as auth_router
 from app.api.orgs import router as orgs_router, onboarding_router
 from app.api.apikeys import router as apikeys_router
+from app.api.alerts import router as alerts_router
 from app.core.auth import get_current_session, AuthenticatedSession, tenant_transaction
 from app.core.lifecycle import auto_resolve_cleared_incidents
+from app.core.encryption import verify_encryption_key_at_startup
 from app.query.telemetry import telemetry_query_service
 from app.schemas import (
     ServiceItem,
@@ -49,7 +51,8 @@ from app.schemas.incidents import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: start background flush loop for ingestion ring buffer
+    # Startup: verify encryption configuration and start background flush loop
+    verify_encryption_key_at_startup()
     ingest_buffer.start()
     yield
     # Shutdown: flush remaining items
@@ -68,6 +71,7 @@ app.include_router(auth_router)
 app.include_router(orgs_router)
 app.include_router(onboarding_router)
 app.include_router(apikeys_router)
+app.include_router(alerts_router)
 
 
 class HealthResponse(BaseModel):

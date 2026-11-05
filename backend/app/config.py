@@ -1,3 +1,4 @@
+from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,6 +40,11 @@ class Settings(BaseSettings):
     RING_BUFFER_FLUSH_INTERVAL_SECONDS: float = 2.0
 
     MOCK_INFRA_IN_TEST: bool = False
+
+    # Alert Secret Encryption (AES-256-GCM)
+    ALERT_ENCRYPTION_KEY: Optional[str] = None
+    ALERT_ENCRYPTION_KEYS: Optional[str] = None
+    ALERT_PRIMARY_KEY_ID: str = "v1"
 
     model_config = SettingsConfigDict(
         env_file=".env",

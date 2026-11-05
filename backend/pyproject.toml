@@ -24,6 +24,7 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "aiosmtplib==5.1.3",
     "networkx==3.7",
+    "cryptography==44.0.2",
 ]
 
 [project.optional-dependencies]
