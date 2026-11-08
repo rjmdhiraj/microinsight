@@ -24,6 +24,10 @@ from app.schemas.alerts import (
     AlertTestRequest,
     AlertTestResponse,
 )
+from app.schemas.events import (
+    DeploymentEventRequest,
+    DeploymentEventResponse,
+)
 
 __all__ = [
     "ServiceStatus",
@@ -58,4 +62,6 @@ __all__ = [
     "PolicyResponse",
     "AlertTestRequest",
     "AlertTestResponse",
+    "DeploymentEventRequest",
+    "DeploymentEventResponse",
 ]

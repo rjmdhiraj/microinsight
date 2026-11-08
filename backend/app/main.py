@@ -17,6 +17,7 @@ from app.api.auth import router as auth_router
 from app.api.orgs import router as orgs_router, onboarding_router
 from app.api.apikeys import router as apikeys_router
 from app.api.alerts import router as alerts_router
+from app.api.events import router as events_router
 from app.core.auth import get_current_session, AuthenticatedSession, tenant_transaction
 from app.core.lifecycle import auto_resolve_cleared_incidents
 from app.core.encryption import verify_encryption_key_at_startup
@@ -72,6 +73,7 @@ app.include_router(orgs_router)
 app.include_router(onboarding_router)
 app.include_router(apikeys_router)
 app.include_router(alerts_router)
+app.include_router(events_router)
 
 
 class HealthResponse(BaseModel):

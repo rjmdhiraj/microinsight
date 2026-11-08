@@ -53,16 +53,23 @@
     - Fault-free recovery gap demonstrated instant recovery (0% error rate).
     - ClickHouse discrete 1-minute rollups captured error rate spikes of 22.2% and 10.0% in `service_metrics_1m`.
   - **Test Suite Warning Elimination**: Refactored httpx cookie arguments to standard RFC 6265 `Cookie` headers in `tests/test_auth_rbac_and_tenancy.py` and `tests/test_service_rollups_and_topology.py`, completely eliminating all 34 deprecation warnings.
-## In progress
 - **Root Cause Analysis (RCA v1) Engine & Incident Management (`Task 7`) [engine and unit tests complete; live evaluation not yet valid]**:
   - **Engine & Graph Algorithms**: Callee-first graph walk over affected set, heuristic confidence score calculation ($C = \sum w_i C_i$), weight renormalization when logs are absent, caller-originated 4xx callee capping, and external traffic surge classification.
   - **Unit Test Suite & Real Mutation Verification**: All 12 unit tests pass in 0.69s. Verified real code mutation checks fail as expected: Mutation A (earliest onset only ranking) fails `test_rca_victim_first_cascade`; Mutation B (forced $C_* = 1.0$) fails 4 tests.
   - **Live Evaluation Status**: Live evaluation not yet valid (limited to 2-service topology; multi-service downstream cascade verification deferred until full demo microservices topology is integrated).
   - **Memory Leak Evaluation**: Marked SYNTHETIC (emailservice not containerized in 2-service compose topology; evaluated on simulated 30-bucket progression against container limit).
   - **Edge Hygiene**: Empty callee and caller names purged from ClickHouse and filtered in queries; investigated `frontend -> demo-app` (100% errors from unimplemented gRPC services).
+- **Incidents Lifecycle, Alerts, Webhooks, Deployment Events (`Task 8`) [done]**:
+  - **Incident Lifecycle & State Machine**: Strictly validated transitions (`open` -> `acknowledged` -> `resolved` -> `reopened`). Enforces org member validation on assignees. Chronological timeline audit trail recorded in `incident_events`. Auto-resolve engine with hysteresis (resolves after $N$ clear consecutive minutes) and incident regrouping within 10-minute window. Evidence capped at top 5 per tier with explicit observed vs stored count accounting.
+  - **Secret Encryption & Key Rotation**: AES-256-GCM authenticated encryption with key ID prefix (`<kid>$<nonce_b64>$<payload_b64>`). Org ID and Destination ID cryptographically bound as Authenticated Additional Data (AAD). Multi-key rotation support via `ALERT_ENCRYPTION_KEYS` registry. Production startup check enforces presence of encryption key. Secrets strictly masked in API responses and never logged.
+  - **SSRF Protection & Secure Dispatch**: Strict RFC-compliant IP parser and validator blocking `0.0.0.0`, private IPv4 (`10/8`, `172.16/12`, `192.168/16`), loopback (`127/8`), cloud metadata (`169.254.169.254`, `metadata.google.internal`), CGNAT (`100.64.0.0/10`), IPv6 ULA/loopback/NAT64/mapped, decimal/octal/hex obfuscations, userinfo, non-HTTP(S) schemes, and non-standard ports. Slack webhooks strictly restricted to `hooks.slack.com`. Direct socket connection to validated IP while preserving original `Host` header and TLS SNI `server_hostname`. Zero redirects, 5s timeout, 64KB response size cap.
+  - **Webhook HMAC & Email Security**: Outgoing webhooks signed with HMAC-SHA256 (`X-MicroInsight-Timestamp` and `X-MicroInsight-Signature-256: t=<timestamp>,v1=<sig>`). Email destination recipients verified against active organization members and sanitized against CRLF header injection.
+  - **Notification Dispatcher & Rate Limiting**: Idempotent dispatch via Redis key `{incident_id}:{policy_id}:{dispatch_kind}:{bucket_window}`. Bounded retries (3 attempts with exponential backoff) settling in terminal `failed` state with error capture in `alert_dispatches`. `POST /api/v1/alerts/test` is Owner-only and rate-limited to 5 requests per minute per organization (HTTP 429 on 6th attempt).
+  - **Deployment Events & RCA Correlation**: Ingest API-key authenticated `POST /api/v1/events/deployments` with forced tenant RLS. RCA correlates deployments occurring within 15 minutes prior to anomaly onset as `correlated_evidence`. Mathematically proven and tested that deployment events do not alter heuristic confidence scores or ranking.
+  - **Container Vulnerability Audit (Trivy 0.60.0)**: Pinned image scan with `aquasec/trivy:0.60.0`. Core infrastructure base images (`clickhouse`, `redis`, `otel-collector`, `demo-frontend`) are completely clean of High/Critical vulnerabilities. Pinned base image vulnerabilities documented in `docs/security/image_scan_results.txt`.
 
-- **Incidents Lifecycle, Alerts, Webhooks, Deployment Events (`Task 8`) [in progress]**:
-  - Implementation in progress following `docs/ARCHITECTURE.md`.
+## In progress
+- (none - ready for Task 9 / Frontend Pages)
 
 ## Pending (MVP order)
 8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics

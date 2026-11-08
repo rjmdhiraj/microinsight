@@ -108,11 +108,19 @@ async def authenticate_ingest_request(request: Request) -> AuthenticatedTenant:
     5. Enforces per-key rate limit (429 with Retry-After if exceeded)
     6. Returns AuthenticatedTenant with server-stamped org_id
     """
-    raw_key = request.headers.get("x-microinsight-api-key")
+    raw_key = (
+        request.headers.get("x-api-key")
+        or request.headers.get("x-microinsight-api-key")
+    )
+    if not raw_key:
+        auth_hdr = request.headers.get("Authorization", "")
+        if auth_hdr.startswith("Bearer "):
+            raw_key = auth_hdr[7:].strip()
+
     if not raw_key:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing required x-microinsight-api-key authentication header"
+            detail="Missing required API key header (x-api-key or x-microinsight-api-key)"
         )
 
     # Strictly prohibit test API keys from existing or functioning in production environments

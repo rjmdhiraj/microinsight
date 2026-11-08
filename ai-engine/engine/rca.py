@@ -23,6 +23,7 @@ class EvidenceSource(str, Enum):
     log = "log"
     trace = "trace"
     graph = "graph"
+    deployment = "deployment"
 
 
 @dataclass
@@ -169,7 +170,15 @@ class RCAEngine:
 
         # 4. Generate multi-tiered evidence
         evidence_list, supporting_logs, relevant_traces, evidence_counts = await self._generate_evidence(
-            ch_client, org_id, top_candidate, ranked_candidates, affected_graph, window_start, window_end
+            ch_client,
+            org_id,
+            top_candidate,
+            ranked_candidates,
+            affected_graph,
+            window_start,
+            window_end,
+            conn=conn,
+            affected_set=affected_set,
         )
 
         # 5. Build Diagnosis Object
@@ -719,6 +728,8 @@ class RCAEngine:
         affected_graph: Dict[str, Set[str]],
         window_start: datetime,
         window_end: datetime,
+        conn: Optional[asyncpg.Connection] = None,
+        affected_set: Optional[Set[str]] = None,
     ) -> Tuple[List[EvidenceRecord], List[Dict[str, Any]], List[str], Dict[str, int]]:
         """
         Generates structured multi-tiered evidence containing real, retrievable ClickHouse trace IDs and logs:
@@ -881,6 +892,64 @@ class RCAEngine:
                         observed_at=top_candidate.onset_bucket,
                     )
                 )
+
+        # 4b. Add Correlated Evidence (Recent Deployments within 15 minutes before onset)
+        if conn is not None:
+            services_to_search = list(affected_set) if affected_set else [target_service]
+            onset = top_candidate.onset_bucket
+            dep_start = onset - timedelta(minutes=15)
+            dep_end = onset
+            try:
+                org_uuid = uuid.UUID(org_id) if isinstance(org_id, str) else org_id
+                await conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org_uuid))
+                dep_rows = await conn.fetch(
+                    """
+                    SELECT id, service_name, version, deployed_by, deployed_at, metadata
+                    FROM deployments
+                    WHERE org_id = $1
+                      AND service_name = ANY($2)
+                      AND deployed_at >= $3
+                      AND deployed_at <= $4
+                    ORDER BY deployed_at DESC
+                    LIMIT 5;
+                    """,
+                    org_uuid,
+                    services_to_search,
+                    dep_start,
+                    dep_end,
+                )
+                for dep in dep_rows:
+                    d_id = str(dep["id"])
+                    s_name = dep["service_name"]
+                    ver = dep["version"]
+                    deployer = dep["deployed_by"] or "unknown"
+                    dep_time = dep["deployed_at"]
+                    meta = dep["metadata"]
+                    meta_dict = json.loads(meta) if isinstance(meta, str) else (meta or {})
+                    evidence.append(
+                        EvidenceRecord(
+                            evidence_type=EvidenceTier.correlated_evidence.value,
+                            source=EvidenceSource.deployment.value,
+                            title=f"Recent Deployment: {s_name} ({ver})",
+                            description=(
+                                f"Service '{s_name}' was deployed to version '{ver}' by {deployer} at "
+                                f"{dep_time.isoformat()} (within 15m prior to anomaly onset {onset.isoformat()})."
+                            ),
+                            payload_reference={
+                                "deployment_id": d_id,
+                                "service_name": s_name,
+                                "version": ver,
+                                "deployed_by": deployer,
+                                "deployed_at": dep_time.isoformat() if hasattr(dep_time, "isoformat") else str(dep_time),
+                                "metadata": meta_dict,
+                            },
+                            snippet=f"deployment_id={d_id} service={s_name} version={ver}",
+                            reference_id=d_id,
+                            observed_at=dep_time if isinstance(dep_time, datetime) else now_utc,
+                        )
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to query deployment events for RCA correlation: {e}")
 
         # 5. Add Rule-Based Inference (Inferred Hypothesis)
         evidence.append(
