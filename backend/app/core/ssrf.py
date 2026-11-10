@@ -28,7 +28,7 @@ import logging
 import re
 import socket
 import ssl
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("microinsight.core.ssrf")
@@ -209,6 +209,7 @@ async def safe_dispatch_http(
     body: Optional[bytes] = None,
     timeout: float = SOCKET_TIMEOUT,
     destination_type: str = "webhook",
+    transport: Optional[Any] = None,
 ) -> Tuple[int, str]:
     """
     Safely dispatches HTTP request by connecting directly to the validated IP address
@@ -216,8 +217,12 @@ async def safe_dispatch_http(
     - Redirects are disabled (no redirect following to private hosts).
     - Response size is capped at 64 KB.
     - Strict 5s socket timeout enforced.
+    - Optional dependency injection transport for test harnesses (no prod bypass flags).
     Returns: (status_code, response_body_text)
     """
+    if transport is not None:
+        return await transport(url=url, method=method, headers=headers, body=body, destination_type=destination_type)
+
     canonical_url, hostname, port, validated_ip = validate_destination_url(url, destination_type)
     parsed = urlsplit(canonical_url)
     is_https = (parsed.scheme.lower() == "https")

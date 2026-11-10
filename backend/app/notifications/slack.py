@@ -8,7 +8,7 @@ Security & compliance:
 
 import json
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from app.core.ssrf import safe_dispatch_http
 
 logger = logging.getLogger("microinsight.notifications.slack")
@@ -72,7 +72,12 @@ def format_slack_payload(incident: Dict[str, Any], dispatch_kind: str = "initial
     }
 
 
-async def send_slack_notification(webhook_url: str, incident: Dict[str, Any], dispatch_kind: str = "initial") -> int:
+async def send_slack_notification(
+    webhook_url: str,
+    incident: Dict[str, Any],
+    dispatch_kind: str = "initial",
+    transport: Optional[Any] = None,
+) -> int:
     """Dispatches Slack BlockKit alert through SSRF-safe HTTP engine."""
     payload = format_slack_payload(incident, dispatch_kind)
     body_bytes = json.dumps(payload).encode("utf-8")
@@ -84,7 +89,8 @@ async def send_slack_notification(webhook_url: str, incident: Dict[str, Any], di
         method="POST",
         headers=headers,
         body=body_bytes,
-        destination_type="slack"
+        destination_type="slack",
+        transport=transport,
     )
     if status_code not in (200, 204):
         logger.warning(f"Slack webhook returned non-200 status {status_code}: {resp_text[:200]}")

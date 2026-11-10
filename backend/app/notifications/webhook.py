@@ -52,7 +52,8 @@ async def send_generic_webhook(
     url: str,
     signing_secret: Optional[str],
     incident: Dict[str, Any],
-    dispatch_kind: str = "initial"
+    dispatch_kind: str = "initial",
+    transport: Optional[Any] = None,
 ) -> Tuple[int, str]:
     """Dispatches webhook payload signed with HMAC header via SSRF-safe engine."""
     now_ts = str(int(time.time()))
@@ -79,6 +80,7 @@ async def send_generic_webhook(
         method="POST",
         headers=headers,
         body=body_bytes,
-        destination_type="webhook"
+        destination_type="webhook",
+        transport=transport,
     )
     return status_code, resp_text

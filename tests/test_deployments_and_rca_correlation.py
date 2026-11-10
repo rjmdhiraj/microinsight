@@ -47,6 +47,34 @@ async def pg_app_conn():
     await conn.close()
 
 
+_test_orgs = []
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def cleanup_test_data():
+    """Item 7: Cleans up test organizations and deployments after each test run."""
+    yield
+    if _test_orgs:
+        admin_conn = await asyncpg.connect(
+            host=POSTGRES_HOST,
+            port=POSTGRES_PORT,
+            user="postgres",
+            password=POSTGRES_SUPER_PASSWORD,
+            database=POSTGRES_DB,
+        )
+        for oid in _test_orgs:
+            try:
+                ouuid = uuid.UUID(oid)
+                await admin_conn.execute("DELETE FROM deployments WHERE org_id = $1;", ouuid)
+                await admin_conn.execute("DELETE FROM api_keys WHERE org_id = $1;", ouuid)
+                await admin_conn.execute("DELETE FROM services WHERE org_id = $1;", ouuid)
+                await admin_conn.execute("DELETE FROM organizations WHERE id = $1;", ouuid)
+            except Exception:
+                pass
+        await admin_conn.close()
+        _test_orgs.clear()
+
+
 async def create_test_org_and_api_key():
     """Helper to create an org and active API key directly under superuser."""
     org_id = uuid.uuid4()
@@ -76,6 +104,7 @@ async def create_test_org_and_api_key():
 
     # Clear cache
     await purge_api_key_cache(key_hash)
+    _test_orgs.append(str(org_id))
     return str(org_id), raw_key
 
 
@@ -120,7 +149,16 @@ async def test_post_deployment_event_api_key_auth(async_client: AsyncClient, pg_
     )
     assert res_bad_auth.status_code == 401
 
-    # 3. Valid API key -> 201 Created
+    # 2b. Item 7: Restrict deployment auth to strictly 'x-api-key' header (other forms rejected)
+    res_alt_header = await async_client.post(
+        "/api/v1/events/deployments",
+        headers={"x-microinsight-api-key": raw_key},
+        json={"service_name": "paymentservice", "version": "v2.1.0"}
+    )
+    assert res_alt_header.status_code == 401
+    assert "Missing required 'x-api-key' header" in res_alt_header.json()["detail"]
+
+    # 3. Valid API key with x-api-key -> 201 Created
     now = datetime.now(timezone.utc)
     res_valid = await async_client.post(
         "/api/v1/events/deployments",
@@ -181,6 +219,65 @@ async def test_deployments_tenant_isolation_rls(async_client: AsyncClient, pg_ap
     assert res_b.status_code == 200
     items_b = res_b.json()
     assert not any(item["id"] == dep_a_id for item in items_b)
+
+
+@pytest.mark.asyncio
+async def test_deployment_length_caps_and_rate_limiting(async_client: AsyncClient):
+    """
+    Item 7: Length caps and rate limiting:
+    - Service name > 128 chars rejected (422 Unprocessable Entity).
+    - Version > 64 chars rejected (422 Unprocessable Entity).
+    - Metadata > 16KB rejected (422 Unprocessable Entity).
+    - Rate limiter allows up to 60 deployments/min, 61st triggers 429 Too Many Requests.
+    """
+    org_id, raw_key = await create_test_org_and_api_key()
+
+    # 1. Service name length cap (> 128 chars) -> 422
+    res_long_name = await async_client.post(
+        "/api/v1/events/deployments",
+        headers={"x-api-key": raw_key},
+        json={"service_name": "x" * 129, "version": "v1.0.0"}
+    )
+    assert res_long_name.status_code == 422
+
+    # 2. Version length cap (> 64 chars) -> 422
+    res_long_ver = await async_client.post(
+        "/api/v1/events/deployments",
+        headers={"x-api-key": raw_key},
+        json={"service_name": "valid-service", "version": "v" * 65}
+    )
+    assert res_long_ver.status_code == 422
+
+    # 3. Metadata size cap (> 16 KB) -> 422
+    huge_metadata = {"blob": "a" * 20000}
+    res_huge_meta = await async_client.post(
+        "/api/v1/events/deployments",
+        headers={"x-api-key": raw_key},
+        json={"service_name": "valid-service", "version": "v1.0.0", "metadata": huge_metadata}
+    )
+    assert res_huge_meta.status_code == 422
+
+    # 4. Rate Limiting: 60 allowed, 61st rejected with 429
+    redis = await get_redis_client()
+    rate_key = f"rate_limit:deployments:{org_id}"
+    await redis.delete(rate_key)
+
+    for i in range(60):
+        resp = await async_client.post(
+            "/api/v1/events/deployments",
+            headers={"x-api-key": raw_key},
+            json={"service_name": f"svc-{i}", "version": "v1.0"}
+        )
+        assert resp.status_code == 201
+
+    # 61st request triggers rate limit -> 429
+    res_rate_limited = await async_client.post(
+        "/api/v1/events/deployments",
+        headers={"x-api-key": raw_key},
+        json={"service_name": "svc-overflow", "version": "v1.0"}
+    )
+    assert res_rate_limited.status_code == 429
+    assert "rate limit exceeded" in res_rate_limited.json()["detail"].lower()
 
 
 # ==============================================================================

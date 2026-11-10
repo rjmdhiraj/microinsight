@@ -2,7 +2,7 @@
 set -euo pipefail
 
 IMAGES=(
-  "postgres:16.16-alpine"
+  "postgres:16-alpine"
   "clickhouse/clickhouse-server:26.8.39-alpine"
   "redis:7.4.12-alpine"
   "otel/opentelemetry-collector-contrib:0.165.0"

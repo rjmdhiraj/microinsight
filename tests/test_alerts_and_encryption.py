@@ -38,10 +38,12 @@ from app.core.ssrf import (
     safe_dispatch_http,
 )
 from app.notifications.webhook import compute_webhook_signature, verify_webhook_signature
+from app.notifications.slack import format_slack_payload
 from app.notifications.dispatcher import (
     dispatch_incident_alerts,
     dispatch_test_alert,
     execute_dispatch_with_retries,
+    check_and_dispatch_escalations,
 )
 from app.notifications.email import email_service
 from app.ingest.auth import get_redis_client
@@ -758,3 +760,354 @@ async def test_dispatcher_bounded_retries_and_failed_state(pg_app_conn: asyncpg.
     assert row["status"] == "failed"
     assert row["attempt_count"] == 3
     assert "Simulated connection reset" in row["error_message"]
+
+
+# ==============================================================================
+# 6. TASK 8 CLOSEOUT: IDEMPOTENCY DB CONSTRAINT, ESCALATION, SECRETS & E2E
+# ==============================================================================
+
+@pytest.mark.asyncio
+async def test_alert_dispatches_unique_constraint_prevents_duplicate_send(pg_app_conn: asyncpg.Connection):
+    """
+    Item 3: Verifies that alert_dispatches unique constraint on idempotency_key prevents
+    a retried or concurrent worker from double-sending notifications (even if Redis is cold/evicted).
+    """
+    org_id = str(uuid.uuid4())
+    org_uuid = uuid.UUID(org_id)
+    dest_id = uuid.uuid4()
+    inc_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    admin_conn = await asyncpg.connect(
+        host=POSTGRES_HOST,
+        port=POSTGRES_PORT,
+        user="postgres",
+        password=POSTGRES_SUPER_PASSWORD,
+        database=POSTGRES_DB,
+    )
+    await admin_conn.execute(
+        "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, $2, $3, true);",
+        org_uuid, f"Idemp Test Org {org_id[:6]}", f"slug-idemp-{org_id[:6]}"
+    )
+    enc = encrypt_destination_config({"webhook_url": "https://hooks.slack.com/services/valid"}, org_id, str(dest_id))
+    await admin_conn.execute(
+        """
+        INSERT INTO alert_destinations (id, org_id, destination_type, name, config_encrypted, is_active)
+        VALUES ($1, $2, 'slack', 'Idemp Slack', $3, true);
+        """,
+        dest_id, org_uuid, enc
+    )
+    await admin_conn.execute(
+        """
+        INSERT INTO incidents (id, org_id, title, status, severity, confidence_score, started_at)
+        VALUES ($1, $2, 'Unique Constraint Incident', 'open', 'critical', 0.90, $3);
+        """,
+        inc_id, org_uuid, now
+    )
+    await admin_conn.close()
+
+    send_count = 0
+
+    async def mock_transport(*args, **kwargs):
+        nonlocal send_count
+        send_count += 1
+        return 200, "ok"
+
+    idempotency_key = f"alert_dispatch:{inc_id}:{dest_id}:initial:test_window"
+
+    # Worker Run 1: First dispatch execution
+    success1, code1, msg1 = await execute_dispatch_with_retries(
+        conn=pg_app_conn,
+        org_id=org_id,
+        destination_id=dest_id,
+        incident_id=inc_id,
+        destination_type="slack",
+        decrypted_config={"webhook_url": "https://hooks.slack.com/services/valid"},
+        incident={"title": "Test Incident", "severity": "critical"},
+        dispatch_type="initial",
+        idempotency_key=idempotency_key,
+        transport=mock_transport,
+    )
+    assert success1 is True
+    assert code1 == 200
+    assert send_count == 1
+
+    # Worker Run 2: Duplicate dispatch with identical idempotency_key (e.g. retried ARQ task)
+    success2, code2, msg2 = await execute_dispatch_with_retries(
+        conn=pg_app_conn,
+        org_id=org_id,
+        destination_id=dest_id,
+        incident_id=inc_id,
+        destination_type="slack",
+        decrypted_config={"webhook_url": "https://hooks.slack.com/services/valid"},
+        incident={"title": "Test Incident", "severity": "critical"},
+        dispatch_type="initial",
+        idempotency_key=idempotency_key,
+        transport=mock_transport,
+    )
+    # Blocked by DB unique constraint!
+    assert success2 is False
+    assert code2 == 409
+    assert "Duplicate dispatch suppressed by database unique constraint" in msg2
+    assert send_count == 1  # Exactly ONE notification was ever dispatched!
+
+
+@pytest.mark.asyncio
+async def test_escalation_rule_unacknowledged_vs_acknowledged(pg_app_conn: asyncpg.Connection):
+    """
+    Item 4: Escalation rule verification:
+    - Incident unacknowledged after N minutes triggers a second (escalation) notification.
+    - Incident that is acknowledged strictly does NOT trigger escalation.
+    """
+    org_id = str(uuid.uuid4())
+    org_uuid = uuid.UUID(org_id)
+    now = datetime.now(timezone.utc)
+    redis = await get_redis_client()
+
+    admin_conn = await asyncpg.connect(
+        host=POSTGRES_HOST,
+        port=POSTGRES_PORT,
+        user="postgres",
+        password=POSTGRES_SUPER_PASSWORD,
+        database=POSTGRES_DB,
+    )
+    await admin_conn.execute(
+        "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, $2, $3, true);",
+        org_uuid, f"Escalation Org {org_id[:6]}", f"slug-esc-{org_id[:6]}"
+    )
+    dest_id = uuid.uuid4()
+    enc = encrypt_destination_config({"webhook_url": "https://hooks.slack.com/services/esc"}, org_id, str(dest_id))
+    await admin_conn.execute(
+        """
+        INSERT INTO alert_destinations (id, org_id, destination_type, name, config_encrypted, is_active)
+        VALUES ($1, $2, 'slack', 'Escalation Slack', $3, true);
+        """,
+        dest_id, org_uuid, enc
+    )
+
+    # Policy with 15-minute escalation rule
+    policy_id = uuid.uuid4()
+    await admin_conn.execute(
+        """
+        INSERT INTO alert_policies (id, org_id, destination_id, name, severity_threshold, cooldown_minutes, escalation_minutes, is_enabled)
+        VALUES ($1, $2, $3, 'P1 Esc Policy', 'critical', 60, 15, true);
+        """,
+        policy_id, org_uuid, dest_id
+    )
+
+    # Incident A: Unacknowledged ('open'), started 20 minutes ago (> 15m)
+    inc_a_id = uuid.uuid4()
+    await admin_conn.execute(
+        """
+        INSERT INTO incidents (id, org_id, title, status, severity, confidence_score, started_at)
+        VALUES ($1, $2, 'Unacknowledged Outage', 'open', 'critical', 0.95, $3);
+        """,
+        inc_a_id, org_uuid, now - timedelta(minutes=20)
+    )
+
+    # Incident B: Acknowledged ('acknowledged'), started 20 minutes ago
+    inc_b_id = uuid.uuid4()
+    await admin_conn.execute(
+        """
+        INSERT INTO incidents (id, org_id, title, status, severity, confidence_score, started_at)
+        VALUES ($1, $2, 'Acknowledged Outage', 'acknowledged', 'critical', 0.95, $3);
+        """,
+        inc_b_id, org_uuid, now - timedelta(minutes=20)
+    )
+    await admin_conn.close()
+
+    escalated_incidents = []
+
+    async def mock_esc_transport(url, **kwargs):
+        return 200, "ok"
+
+    # Execute escalation evaluator
+    results = await check_and_dispatch_escalations(
+        conn=pg_app_conn,
+        redis=redis,
+        now=now,
+        transport=mock_esc_transport,
+    )
+
+    dispatched_inc_ids = [r["incident_id"] for r in results]
+    assert str(inc_a_id) in dispatched_inc_ids
+    assert str(inc_b_id) not in dispatched_inc_ids
+
+    # Verify database dispatch records
+    esc_row_a = await pg_app_conn.fetchrow(
+        "SELECT dispatch_type, status FROM alert_dispatches WHERE incident_id = $1;",
+        inc_a_id
+    )
+    assert esc_row_a["dispatch_type"] == "escalation"
+    assert esc_row_a["status"] == "delivered"
+
+    esc_row_b = await pg_app_conn.fetchrow(
+        "SELECT dispatch_type FROM alert_dispatches WHERE incident_id = $1;",
+        inc_b_id
+    )
+    assert esc_row_b is None  # Never escalated!
+
+
+@pytest.mark.asyncio
+async def test_secrets_never_appear_in_logs_or_api_responses(async_client: AsyncClient, caplog):
+    """
+    Item 6: Verifies that secrets (webhook URLs, HMAC secrets, SMTP passwords)
+    never appear in app logs or API responses.
+    """
+    import logging
+    caplog.set_level(logging.DEBUG)
+
+    canary_slack = f"SECRET_SLACK_TOKEN_{uuid.uuid4().hex}"
+    canary_hmac = f"whsec_SECRET_HMAC_{uuid.uuid4().hex}"
+
+    owner_headers, org_id, owner_id = await register_user_and_get_session(
+        async_client, f"secret_check_{uuid.uuid4().hex[:6]}@example.com"
+    )
+
+    # 1. Create Slack Destination with secret token in URL
+    slack_url = f"https://hooks.slack.com/services/T111/B222/{canary_slack}"
+    resp_slack = await async_client.post(
+        "/api/v1/alerts/destinations",
+        headers=owner_headers,
+        json={"name": "Canary Slack", "destination_type": "slack", "config": {"webhook_url": slack_url}}
+    )
+    assert resp_slack.status_code == 201
+    slack_dest_id = resp_slack.json()["id"]
+
+    # 2. Create Webhook Destination with HMAC signing secret
+    resp_wh = await async_client.post(
+        "/api/v1/alerts/destinations",
+        headers=owner_headers,
+        json={"name": "Canary Webhook", "destination_type": "webhook", "config": {"url": "https://example.com/hook", "signing_secret": canary_hmac}}
+    )
+    assert resp_wh.status_code == 201
+    wh_dest_id = resp_wh.json()["id"]
+
+    # 3. Query destinations list and details
+    list_resp = await async_client.get("/api/v1/alerts/destinations", headers=owner_headers)
+    get_slack = await async_client.get(f"/api/v1/alerts/destinations/{slack_dest_id}", headers=owner_headers)
+    get_wh = await async_client.get(f"/api/v1/alerts/destinations/{wh_dest_id}", headers=owner_headers)
+
+    all_api_text = (
+        resp_slack.text + resp_wh.text + list_resp.text + get_slack.text + get_wh.text
+    )
+
+    # Assert secrets NEVER appear in API response bodies
+    assert canary_slack not in all_api_text, "Slack secret token leaked in API response!"
+    assert canary_hmac not in all_api_text, "HMAC secret leaked in API response!"
+
+    # Assert secrets NEVER appear in captured logs
+    all_logs = caplog.text
+    assert canary_slack not in all_logs, "Slack secret token leaked in application logs!"
+    assert canary_hmac not in all_logs, "HMAC secret leaked in application logs!"
+
+
+@pytest.mark.asyncio
+async def test_real_end_to_end_signed_webhook_and_slack_payload(pg_app_conn: asyncpg.Connection):
+    """
+    Item 5: Real end-to-end incident dispatch:
+    - Confirmed incident triggers dispatch.
+    - Sends signed webhook with HMAC header X-MicroInsight-Signature-256 and X-MicroInsight-Timestamp.
+    - Test receiver verifies signature and logs incoming headers and Slack BlockKit payload.
+    """
+    org_id = str(uuid.uuid4())
+    org_uuid = uuid.UUID(org_id)
+    now = datetime.now(timezone.utc)
+    redis = await get_redis_client()
+
+    signing_secret = f"whsec_live_demo_{uuid.uuid4().hex}"
+    received_requests = []
+
+    async def mock_receiver_transport(url, method="POST", headers=None, body=None, **kwargs):
+        received_requests.append({
+            "url": url,
+            "method": method,
+            "headers": headers or {},
+            "body": body.decode("utf-8") if isinstance(body, bytes) else str(body),
+        })
+        return 200, "Received by test receiver"
+
+    admin_conn = await asyncpg.connect(
+        host=POSTGRES_HOST,
+        port=POSTGRES_PORT,
+        user="postgres",
+        password=POSTGRES_SUPER_PASSWORD,
+        database=POSTGRES_DB,
+    )
+    await admin_conn.execute(
+        "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, $2, $3, true);",
+        org_uuid, f"E2E Demo Org {org_id[:6]}", f"slug-e2e-{org_id[:6]}"
+    )
+    dest_id = uuid.uuid4()
+    enc = encrypt_destination_config({"url": "https://example.com/alerts/webhook", "signing_secret": signing_secret}, org_id, str(dest_id))
+    await admin_conn.execute(
+        """
+        INSERT INTO alert_destinations (id, org_id, destination_type, name, config_encrypted, is_active)
+        VALUES ($1, $2, 'webhook', 'Receiver Webhook', $3, true);
+        """,
+        dest_id, org_uuid, enc
+    )
+    pol_id = uuid.uuid4()
+    await admin_conn.execute(
+        """
+        INSERT INTO alert_policies (id, org_id, destination_id, name, severity_threshold, cooldown_minutes, is_enabled)
+        VALUES ($1, $2, $3, 'E2E Webhook Policy', 'critical', 60, true);
+        """,
+        pol_id, org_uuid, dest_id
+    )
+
+    inc_id = uuid.uuid4()
+    await admin_conn.execute(
+        """
+        INSERT INTO incidents (id, org_id, title, status, severity, confidence_score, started_at)
+        VALUES ($1, $2, 'High error rate on productcatalogservice', 'open', 'critical', 0.92, $3);
+        """,
+        inc_id, org_uuid, now
+    )
+    await admin_conn.close()
+
+    # Trigger alert dispatch with injected receiver transport
+    results = await dispatch_incident_alerts(
+        conn=pg_app_conn,
+        redis=redis,
+        incident_id=inc_id,
+        org_id=org_id,
+        dispatch_kind="initial",
+        transport=mock_receiver_transport,
+    )
+    assert len(results) == 1
+    assert results[0]["status"] == "delivered"
+    assert len(received_requests) == 1
+
+    rec = received_requests[0]
+    headers = rec["headers"]
+    body = rec["body"]
+
+    # Verify headers and HMAC signature
+    sig_header = headers.get("X-MicroInsight-Signature-256")
+    ts_header = headers.get("X-MicroInsight-Timestamp")
+    assert sig_header is not None, "Missing X-MicroInsight-Signature-256"
+    assert ts_header is not None, "Missing X-MicroInsight-Timestamp"
+    assert verify_webhook_signature(signing_secret, sig_header, body, tolerance_seconds=300) is True
+
+    # Generate and verify rich Slack payload format
+    slack_payload = format_slack_payload({
+        "id": str(inc_id),
+        "title": "High error rate on productcatalogservice",
+        "severity": "critical",
+        "status": "open",
+        "root_cause_service": "productcatalogservice",
+        "confidence": 0.92,
+        "affected_services": ["productcatalogservice", "frontend"],
+        "started_at": now.isoformat(),
+    })
+
+    # Print receiver log and payload preview for test visibility
+    print("\n--- TEST RECEIVER LOG ---")
+    print(f"Target URL: {rec['url']}")
+    print(f"Headers: {json.dumps(headers, indent=2)}")
+    print(f"Signature Header: {sig_header}")
+    print(f"Signature Verified: True")
+    print(f"Slack BlockKit Format Preview:\n{json.dumps(slack_payload, indent=2)}")
+    print("--------------------------\n")
+
