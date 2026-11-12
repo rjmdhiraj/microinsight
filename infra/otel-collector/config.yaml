@@ -22,7 +22,7 @@ exporters:
   otlphttp:
     endpoint: http://backend:8000
     headers:
-      x-microinsight-api-key: "${TEST_INGEST_API_KEY}"
+      x-api-key: "${TEST_INGEST_API_KEY}"
 
 service:
   pipelines:

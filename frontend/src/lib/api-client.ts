@@ -1,0 +1,234 @@
+/**
+ * MicroInsight API Client
+ * 
+ * Guarantees:
+ * 1. Same-origin API calls routed via Next.js rewrites (/api/... -> http://backend:8000/api/...).
+ * 2. Session authentication uses httpOnly, Secure, SameSite=Lax cookie automatically handled by browser.
+ * 3. Double-submit CSRF protection: reads 'csrf_token' cookie from document.cookie and sends 'x-csrf-token' header on mutating methods.
+ * 4. Zero sensitive data (passwords, session tokens, API keys) stored in localStorage or sessionStorage.
+ */
+
+import {
+  RegisterRequest,
+  RegisterResponse,
+  VerifyEmailRequest,
+  LoginRequest,
+  LoginResponse,
+  PasswordResetRequest,
+  PasswordResetConfirmRequest,
+  UserMeResponse,
+  IncidentListResponse,
+  IncidentDetailResponse,
+  IncidentStatusUpdateRequest,
+  IncidentAssignRequest,
+  IncidentTimelineResponse,
+  ServiceTopologyResponse,
+  OverviewSeriesResponse,
+  ServiceListResponse,
+  ServiceDetail,
+} from "../types/api";
+
+export class ApiError extends Error {
+  public status: number;
+  public detail: string;
+
+  constructor(status: number, detail: string) {
+    super(`API Error ${status}: ${detail}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+/**
+ * Extracts a cookie value by name from document.cookie in browser environments.
+ */
+export function getCookie(name: string): string | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const match = document.cookie.match(new RegExp("(^|;\\s*)(" + name + ")=([^;]*)"));
+  return match ? decodeURIComponent(match[3]) : null;
+}
+
+/**
+ * Retrieves the current readable CSRF token.
+ */
+export function getCsrfToken(): string | null {
+  return getCookie("csrf_token");
+}
+
+export interface RequestOptions extends RequestInit {
+  params?: Record<string, string | number | boolean | undefined>;
+}
+
+/**
+ * Dispatches same-origin HTTP request to backend via Next.js rewrites.
+ */
+export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const { params, headers: customHeaders, ...fetchOptions } = options;
+  const method = (fetchOptions.method || "GET").toUpperCase();
+
+  let url = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  if (!url.startsWith("/api")) {
+    url = `/api/v1${url}`;
+  }
+
+  if (params) {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined) {
+        query.set(k, String(v));
+      }
+    }
+    const qs = query.toString();
+    if (qs) {
+      url += (url.includes("?") ? "&" : "?") + qs;
+    }
+  }
+
+  const headers = new Headers(customHeaders);
+  headers.set("Accept", "application/json");
+
+  // Mutating requests require Content-Type and CSRF double-submit token
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    if (!headers.has("Content-Type") && fetchOptions.body) {
+      headers.set("Content-Type", "application/json");
+    }
+    const csrfToken = getCsrfToken();
+    if (csrfToken) {
+      headers.set("x-csrf-token", csrfToken);
+    }
+  }
+
+  const res = await fetch(url, {
+    ...fetchOptions,
+    method,
+    headers,
+    credentials: "same-origin", // Browser attaches httpOnly session_token cookie automatically
+  });
+
+  if (!res.ok) {
+    let detail = `Request failed with status ${res.status}`;
+    try {
+      const errJson = await res.json();
+      detail = errJson.detail || errJson.message || JSON.stringify(errJson);
+    } catch {
+      try {
+        const text = await res.text();
+        if (text) detail = text;
+      } catch {
+        // use default detail
+      }
+    }
+    throw new ApiError(res.status, detail);
+  }
+
+  if (res.status === 204) {
+    return {} as T;
+  }
+
+  return (await res.json()) as T;
+}
+
+// ============================================================================
+// Strongly-Typed API Namespace Methods
+// ============================================================================
+
+export const api = {
+  // Authentication & Session
+  auth: {
+    signup: (data: RegisterRequest) =>
+      apiRequest<RegisterResponse>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    verifyEmail: (data: VerifyEmailRequest) =>
+      apiRequest<{ status: string; message: string }>("/auth/verify-email", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    login: (data: LoginRequest) =>
+      apiRequest<LoginResponse>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    logout: () =>
+      apiRequest<{ status: string }>("/auth/logout", {
+        method: "POST",
+      }),
+    getMe: () =>
+      apiRequest<UserMeResponse>("/auth/me", {
+        method: "GET",
+      }),
+    forgotPassword: (data: PasswordResetRequest) =>
+      apiRequest<{ status: string; message: string }>("/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    resetPassword: (data: PasswordResetConfirmRequest) =>
+      apiRequest<{ status: string; message: string }>("/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    acceptInvite: (token: string, password?: string) =>
+      apiRequest<{ status: string; message: string }>("/invites/accept", {
+        method: "POST",
+        body: JSON.stringify({ token, password }),
+      }),
+  },
+
+  // Incidents & RCA
+  incidents: {
+    list: (params?: { status?: string; limit?: number; offset?: number }) =>
+      apiRequest<IncidentListResponse>("/incidents", {
+        method: "GET",
+        params,
+      }),
+    get: (id: string) =>
+      apiRequest<IncidentDetailResponse>(`/incidents/${id}`, {
+        method: "GET",
+      }),
+    updateStatus: (id: string, data: IncidentStatusUpdateRequest) =>
+      apiRequest<IncidentDetailResponse>(`/incidents/${id}/status`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    assign: (id: string, data: IncidentAssignRequest) =>
+      apiRequest<IncidentDetailResponse>(`/incidents/${id}/assign`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    timeline: (id: string) =>
+      apiRequest<IncidentTimelineResponse>(`/incidents/${id}/timeline`, {
+        method: "GET",
+      }),
+  },
+
+  // Topology & Services
+  services: {
+    list: (params?: { limit?: number; offset?: number }) =>
+      apiRequest<ServiceListResponse>("/services", {
+        method: "GET",
+        params,
+      }),
+    get: (id: string) =>
+      apiRequest<ServiceDetail>(`/services/${id}`, {
+        method: "GET",
+      }),
+    topology: (windowSeconds: number = 900) =>
+      apiRequest<ServiceTopologyResponse>("/services/topology", {
+        method: "GET",
+        params: { window_seconds: windowSeconds },
+      }),
+  },
+
+  // System Overview Telemetry
+  overview: {
+    getSeries: (duration: string = "1h") =>
+      apiRequest<OverviewSeriesResponse>("/overview/series", {
+        method: "GET",
+        params: { duration },
+      }),
+  },
+};

@@ -7,17 +7,31 @@ export type AnomalyMetric = "latency_p95" | "error_rate" | "throughput_rps" | "m
 
 export type AnomalySeverity = "critical" | "warning" | "info";
 
+export type DestinationType = "slack" | "email" | "webhook";
+
 export type EvidenceSource = "metric" | "log" | "trace" | "graph";
 
 export type EvidenceType = "observed_fact" | "correlated_evidence" | "inferred_hypothesis" | "suggested_remediation";
 
 export type IncidentSeverity = "critical" | "major" | "minor";
 
-export type IncidentStatus = "active" | "acknowledged" | "resolved" | "reopened";
+export type IncidentStatus = "open" | "acknowledged" | "resolved";
 
 export type NodeType = "service" | "database" | "cache" | "external";
 
 export type ServiceStatus = "healthy" | "degraded" | "critical" | "unknown" | "maintenance";
+
+export interface AlertTestRequest {
+  /** UUID of destination to test */
+  destination_id: string;
+}
+
+export interface AlertTestResponse {
+  success: boolean;
+  status_code?: number | unknown;
+  message: string;
+  dispatched_at: string;
+}
 
 export interface AnomalyItem {
   /** Unique anomaly detection event ID */
@@ -49,6 +63,93 @@ export interface AnomalyListResponse {
   total: number;
 }
 
+export interface ApiKeyItem {
+  id: string;
+  name: string;
+  key_prefix: string;
+  is_active: boolean;
+  created_at: string;
+  last_used_at?: string | unknown;
+}
+
+export interface ApiKeyListResponse {
+  api_keys: ApiKeyItem[];
+}
+
+export interface CreateApiKeyRequest {
+  name: string;
+}
+
+export interface CreateApiKeyResponse {
+  id: string;
+  name: string;
+  key_prefix: string;
+  /** Raw live API key displayed only once */
+  api_key: string;
+  created_at: string;
+}
+
+export interface CreateInviteRequest {
+  email: string;
+  role?: string;
+}
+
+export interface DeploymentEventRequest {
+  /** Target service name */
+  service_name: string;
+  /** Deployed version or commit SHA */
+  version: string;
+  /** Optional service UUID if known */
+  service_id?: string | unknown;
+  /** Deployer, author, or CI pipeline */
+  deployed_by?: string | unknown;
+  /** Deployment timestamp (defaults to UTC now) */
+  deployed_at?: string | unknown;
+  /** Deployment environment */
+  environment?: string | unknown;
+  /** Arbitrary deployment metadata */
+  metadata?: Record<string, unknown> | unknown;
+}
+
+export interface DeploymentEventResponse {
+  id: string;
+  org_id: string;
+  service_id?: string | unknown;
+  service_name: string;
+  version: string;
+  deployed_by?: string | unknown;
+  deployed_at: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface DestinationCreateRequest {
+  /** Human-readable destination name */
+  name: string;
+  /** Destination type: 'slack', 'email', 'webhook' */
+  destination_type: DestinationType;
+  /** Configuration payload (e.g. webhook_url, recipients, url) */
+  config: Record<string, unknown>;
+}
+
+export interface DestinationResponse {
+  id: string;
+  org_id: string;
+  destination_type: DestinationType;
+  name: string;
+  /** Redacted config safely omitting secrets */
+  config_masked?: Record<string, unknown>;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DestinationUpdateRequest {
+  name?: string | unknown;
+  config?: Record<string, unknown> | unknown;
+  is_active?: boolean | unknown;
+}
+
 export interface EvidenceItem {
   /** Unique evidence ID */
   id: string;
@@ -73,6 +174,11 @@ export interface HTTPValidationError {
 export interface HealthResponse {
   status: string;
   service: string;
+}
+
+export interface IncidentAssignRequest {
+  /** UUID of assignee in organization, or null to unassign */
+  assigned_user_id?: string | unknown;
 }
 
 export interface IncidentDetailResponse {
@@ -105,6 +211,27 @@ export interface IncidentDetailResponse {
   supporting_logs?: Record<string, string>[];
   /** Exemplar trace IDs illustrating failure path */
   relevant_traces?: string[];
+  /** User ID of current assignee */
+  assigned_user_id?: string | unknown;
+  /** Total evidence counts and stored caps */
+  evidence_counts?: Record<string, number> | unknown;
+}
+
+export interface IncidentEventItem {
+  /** Unique event ID */
+  id: string;
+  /** Parent incident ID */
+  incident_id: string;
+  /** Event type: 'created', 'status_change', 'assigned', 'unassigned', 'auto_resolved', 'regrouped', 'comment' */
+  event_type: string;
+  /** User ID of acting user, or null if system-generated */
+  actor_id?: string | unknown;
+  /** Email of acting user */
+  actor_email?: string | unknown;
+  /** Contextual event payload */
+  data?: Record<string, unknown>;
+  /** ISO 8601 creation timestamp */
+  created_at: string;
 }
 
 export interface IncidentHypothesis {
@@ -148,6 +275,75 @@ export interface IncidentListResponse {
   total: number;
 }
 
+export interface IncidentStatusUpdateRequest {
+  /** Target status ('open', 'acknowledged', 'resolved') */
+  status: IncidentStatus;
+  /** Optional transition note or reason */
+  notes?: string | unknown;
+}
+
+export interface IncidentTimelineResponse {
+  incident_id: string;
+  events: IncidentEventItem[];
+  total: number;
+}
+
+export interface IngestionCheckResponse {
+  has_ingested_spans: boolean;
+  has_ingested_metrics: boolean;
+  has_ingested_logs: boolean;
+}
+
+export interface InviteItem {
+  id: string;
+  email: string;
+  role: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface InviteListResponse {
+  invites: InviteItem[];
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  user_id: string;
+  email: string;
+  org_id: string;
+  role: string;
+  csrf_token: string;
+}
+
+export interface OrgDetailResponse {
+  id: string;
+  name: string;
+  slug: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface OrgMemberItem {
+  user_id: string;
+  email: string;
+  full_name?: string | unknown;
+  role: string;
+  joined_at: string;
+}
+
+export interface OrgMemberListResponse {
+  members: OrgMemberItem[];
+}
+
+export interface OrgUpdateRequest {
+  name?: string | unknown;
+  slug?: string | unknown;
+}
+
 export interface OverviewSeriesResponse {
   /** Selected query duration (e.g. 1h, 6h, 24h, 7d) */
   time_range?: string;
@@ -171,9 +367,59 @@ export interface OverviewTimeSeriesPoint {
   active_incidents?: number;
 }
 
+export interface PasswordResetConfirmRequest {
+  token: string;
+  new_password: string;
+}
+
+export interface PasswordResetRequest {
+  email: string;
+}
+
+export interface PolicyCreateRequest {
+  name: string;
+  /** UUID of target alert destination */
+  destination_id: string;
+  /** Threshold severity: critical, major, minor, high, medium, low */
+  severity_threshold?: string;
+  /** Deduplication cooldown window in minutes */
+  cooldown_minutes?: number;
+  /** Re-alert if unacknowledged after N minutes (0 to disable) */
+  escalation_minutes?: number;
+  is_enabled?: boolean;
+}
+
+export interface PolicyResponse {
+  id: string;
+  org_id: string;
+  destination_id: string;
+  destination_name?: string | unknown;
+  name: string;
+  severity_threshold: string;
+  cooldown_minutes: number;
+  escalation_minutes: number;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ReadinessResponse {
   status: string;
   checks: Record<string, string>;
+}
+
+export interface RegisterRequest {
+  /** User email address */
+  email: string;
+  /** User password (min 8 characters) */
+  password: string;
+  /** User full name */
+  full_name?: string | unknown;
+}
+
+export interface RegisterResponse {
+  status?: string;
+  message?: string;
 }
 
 export interface ServiceDetail {
@@ -240,6 +486,19 @@ export interface ServiceTopologyResponse {
   window_end: string;
 }
 
+export interface SessionItem {
+  id: string;
+  ip_address?: string | unknown;
+  user_agent?: string | unknown;
+  created_at: string;
+  last_activity_at: string;
+  is_current?: boolean;
+}
+
+export interface SessionListResponse {
+  sessions: SessionItem[];
+}
+
 export interface TopologyEdge {
   /** Edge identifier (source->target) */
   id: string;
@@ -280,10 +539,26 @@ export interface TopologyNode {
   is_inferred?: boolean;
 }
 
+export interface UserMeResponse {
+  id: string;
+  email: string;
+  full_name: string | unknown;
+  is_active: boolean;
+  is_verified: boolean;
+  org_id: string;
+  org_name: string;
+  role: string;
+}
+
 export interface ValidationError {
   loc: string | number[];
   msg: string;
   type: string;
   input?: unknown;
   ctx?: Record<string, unknown>;
+}
+
+export interface VerifyEmailRequest {
+  /** Email verification token */
+  token: string;
 }

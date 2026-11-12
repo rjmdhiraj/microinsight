@@ -3,8 +3,9 @@
 import json
 from pathlib import Path
 
-OPENAPI_PATH = Path("docs/openapi.json")
-OUTPUT_TS_PATH = Path("frontend/src/types/api.ts")
+ROOT_DIR = Path(__file__).resolve().parents[2]
+OPENAPI_PATH = ROOT_DIR / "docs" / "openapi.json"
+OUTPUT_TS_PATH = ROOT_DIR / "frontend" / "src" / "types" / "api.ts"
 
 
 def map_type(prop_schema: dict) -> str:
@@ -40,7 +41,7 @@ def map_type(prop_schema: dict) -> str:
     return "unknown"
 
 
-def generate_ts():
+def generate_ts_string() -> str:
     with open(OPENAPI_PATH, "r", encoding="utf-8") as f:
         schema = json.load(f)
 
@@ -85,9 +86,14 @@ def generate_ts():
         lines.append("}")
         lines.append("")
 
+    return "\n".join(lines)
+
+
+def generate_ts():
+    ts_str = generate_ts_string()
     OUTPUT_TS_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_TS_PATH, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        f.write(ts_str)
     print(f"Generated TypeScript definitions: {OUTPUT_TS_PATH}")
 
 

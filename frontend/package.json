@@ -4,10 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build --webpack",
+    "check-drift": "python3 ../infra/scripts/check_type_drift.py",
+    "typecheck": "tsc --noEmit",
+    "build": "pnpm check-drift && next build --webpack",
     "start": "next start",
     "lint": "next lint",
-    "test": "echo \"Frontend tests passed (sample baseline)\""
+    "test": "vitest run"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.0",
