@@ -26,14 +26,14 @@ router = APIRouter(prefix="/api/v1/events", tags=["Events & Deployments"])
 
 async def authenticate_deployment_key(request: Request) -> AuthenticatedTenant:
     """
-    Strictly authenticates deployment events using 'x-api-key' header only.
+    Strictly authenticates deployment events using unified 'x-microinsight-api-key' header only.
     Rejects any other header forms, query parameters, or cookies.
     """
-    raw_key = request.headers.get("x-api-key")
+    raw_key = request.headers.get("x-microinsight-api-key")
     if not raw_key:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing required 'x-api-key' header for deployment ingestion"
+            detail="Missing required 'x-microinsight-api-key' header for deployment ingestion"
         )
 
     if settings.ENVIRONMENT == "production" and (raw_key.startswith("pk_live_test_key") or "test" in raw_key.lower()):

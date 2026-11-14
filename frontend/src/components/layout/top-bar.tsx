@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import { SampleDataBadge } from "@/components/sample-data-badge";
+import { UserMeResponse } from "@/types/api";
 
 interface TopBarProps {
   onOpenCommandPalette: () => void;
@@ -22,6 +23,8 @@ interface TopBarProps {
   onEnvironmentChange?: (env: string) => void;
   timeRange?: string;
   onTimeRangeChange?: (range: string) => void;
+  currentUser?: UserMeResponse | null;
+  onLogout?: () => void;
 }
 
 export function TopBar({
@@ -32,13 +35,20 @@ export function TopBar({
   onEnvironmentChange,
   timeRange = "Last 1h",
   onTimeRangeChange,
+  currentUser,
+  onLogout,
 }: TopBarProps) {
   const { theme, toggleTheme } = useTheme();
   const [envOpen, setEnvOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   const environments = ["production", "staging", "development"];
   const timeRanges = ["Last 15m", "Last 1h", "Last 6h", "Last 24h", "Last 7d"];
+
+  const userInitial = currentUser?.email
+    ? currentUser.email.charAt(0).toUpperCase()
+    : "U";
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between h-14 px-4 border-b border-[var(--border)] bg-[var(--surface-overlay)] backdrop-blur-md transition-colors">
@@ -177,11 +187,45 @@ export function TopBar({
           )}
         </button>
 
-        {/* User Avatar */}
-        <div className="flex items-center pl-1">
-          <div className="w-7 h-7 rounded-full bg-[var(--accent-muted)] border border-[var(--accent)] flex items-center justify-center text-[11px] font-semibold text-[var(--accent)]">
-            RM
-          </div>
+        {/* User Avatar with Dropdown */}
+        <div className="relative flex items-center pl-1">
+          <button
+            onClick={() => setUserMenuOpen((prev) => !prev)}
+            aria-label="User account menu"
+            className="w-7 h-7 rounded-full bg-[var(--accent-muted)] border border-[var(--accent)] flex items-center justify-center text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {userInitial}
+          </button>
+
+          {userMenuOpen && (
+            <div
+              className="absolute right-0 top-10 w-56 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] shadow-lg p-2 z-50 text-xs"
+              role="menu"
+            >
+              <div className="px-3 py-2 border-b border-[var(--border)] mb-1">
+                <div className="font-semibold text-text truncate">
+                  {currentUser?.email || "User"}
+                </div>
+                <div className="text-[11px] text-text-secondary capitalize">
+                  {currentUser?.role || "Member"} • {currentUser?.org_name || "Workspace"}
+                </div>
+              </div>
+
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors font-medium"
+                  role="menuitem"
+                >
+                  Sign out
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </header>

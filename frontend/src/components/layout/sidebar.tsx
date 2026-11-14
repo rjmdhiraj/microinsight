@@ -20,6 +20,8 @@ import {
   ChevronDown,
 } from "lucide-react";
 
+import { UserMeResponse } from "@/types/api";
+
 export type NavTab =
   | "overview"
   | "services"
@@ -52,6 +54,8 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  currentUser?: UserMeResponse | null;
+  onLogout?: () => void;
 }
 
 export function Sidebar({
@@ -59,6 +63,8 @@ export function Sidebar({
   onSelectTab,
   collapsed,
   onToggleCollapse,
+  currentUser,
+  onLogout,
 }: SidebarProps) {
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
 
@@ -284,22 +290,32 @@ export function Sidebar({
         {!collapsed ? (
           <div className="flex items-center gap-2.5 p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
             <div className="w-7 h-7 rounded-full bg-[var(--accent-muted)] border border-[var(--accent)] text-[var(--accent)] flex items-center justify-center font-bold text-xs shrink-0">
-              RM
+              {currentUser?.email ? currentUser.email.charAt(0).toUpperCase() : "U"}
             </div>
             <div className="truncate flex-1">
               <div className="text-xs font-medium text-[var(--color-text-primary)] truncate">
-                Rajat Malik
+                {currentUser?.email || "User"}
               </div>
-              <div className="text-[10px] text-[var(--color-text-tertiary)] truncate">
-                Org Owner
+              <div className="text-[10px] text-[var(--color-text-tertiary)] truncate capitalize">
+                {currentUser?.role || "Member"} • {currentUser?.org_name || "Org"}
               </div>
             </div>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Connected" />
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sign out"
+                aria-label="Sign out of workspace"
+                className="text-[10px] text-text-tertiary hover:text-rose-500 font-medium px-1.5 py-1 rounded border border-border hover:border-rose-500/30 transition-colors"
+              >
+                Exit
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex justify-center p-1">
             <div className="w-7 h-7 rounded-full bg-[var(--accent-muted)] border border-[var(--accent)] text-[var(--accent)] flex items-center justify-center font-bold text-xs">
-              RM
+              {currentUser?.email ? currentUser.email.charAt(0).toUpperCase() : "U"}
             </div>
           </div>
         )}

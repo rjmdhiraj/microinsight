@@ -475,3 +475,24 @@ async def revoke_session(
         await conn.execute("DELETE FROM sessions WHERE id = $1;", row["id"])
 
     return {"status": "ok", "message": "Session revoked successfully"}
+
+
+if settings.ENVIRONMENT != "production":
+    @router.get("/test-outbox", include_in_schema=False)
+    async def get_test_outbox():
+        """Returns mock outbox contents for E2E and integration verification in non-production environments."""
+        return [
+            {
+                "to_email": m.to_email,
+                "subject": m.subject,
+                "token": m.token,
+            }
+            for m in email_service.mock_outbox
+        ]
+
+    @router.post("/test-outbox/clear", include_in_schema=False)
+    async def clear_test_outbox():
+        """Clears mock outbox between tests."""
+        email_service.mock_outbox.clear()
+        return {"status": "ok"}
+

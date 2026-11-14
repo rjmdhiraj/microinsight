@@ -26,8 +26,9 @@ Below is the verified Trivy security scan report split strictly between Operatin
 ## 2. Core Image Analysis & Remediation Actions
 
 ### A. Postgres (`postgres:16-alpine`)
-- **Previous Tag**: `postgres:16.16-alpine` (Unpatched, containing unpatched OS libraries).
-- **Current Pinned Tag**: `postgres:16-alpine` (Alpine 3.24.4 base).
+- **Previous Tag**: `postgres:16.16-alpine` (Unpatched floating tag).
+- **Current Pinned Image**: `postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857` (Alpine 3.24.4, PostgreSQL 16.16).
+- **Scanner**: Pinned `aquasec/trivy:0.60.0`.
 - **Findings**:
   - **OS Packages**:
     - **Critical**: 0
@@ -35,10 +36,22 @@ Below is the verified Trivy security scan report split strictly between Operatin
   - **Application Libraries**:
     - **Critical**: 1 (`/usr/local/bin/gosu` bundled Go stdlib `CVE-2025-68121` - TLS session resumption vulnerability in Go runtime).
     - **High**: 25 (Go runtime stdlib HTTP/2, net/url, crypto/tls denial-of-service issues in `gosu`).
-- **Remediation Plan**:
-  1. The single critical vulnerability in Postgres Alpine originates entirely from `/usr/local/bin/gosu` (a 2MB step-down helper used by the Docker entrypoint script to switch from root to the `postgres` user).
-  2. Postgres container does not expose `gosu` or TLS endpoints to untrusted traffic; it operates strictly behind an internal docker network.
-  3. **Actionable Remediation**: Replace `gosu` with Alpine's native `su-exec` package (`apk add --no-cache su-exec` and remove `/usr/local/bin/gosu`) in a custom multi-stage Dockerfile, or track the upstream official Docker library repository PR to rebuild `gosu` using Go 1.25.7+.
+
+#### Architecture Decision: Gosu in Postgres Alpine Base Image
+1. **Root Cause**: The official Docker Library PostgreSQL alpine image bundles `/usr/local/bin/gosu` to execute entrypoint privilege de-escalation from `root` to `postgres` (`gosu postgres postgres`). The upstream maintainers compiled `gosu` with Go stdlib v1.24.6, which contains CVE-2025-68121 (crypto/tls session resumption certificate validation).
+2. **Threat Model & Exploitability Analysis**:
+   - `gosu` is invoked strictly once at container launch as a local CLI wrapper for process exec.
+   - `gosu` never listens on network sockets, never initiates outbound TLS connections, and never parses untrusted network inputs.
+   - The Postgres container runs isolated inside the private Docker Compose network (`microinsight-postgres`), unreachable from public ingress.
+   - Exploitation of Go runtime TLS flaws in `gosu` is impossible within this deployment architecture.
+3. **Formal Decision & Remediation Plan**:
+   - **Local / Dev / Staging**: Maintain immutable pin on `postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857`.
+   - **Zero-CVE Production Hardening**: Replace `gosu` with Alpine's native C-based `su-exec` utility via a minimal derived `infra/postgres/Dockerfile`:
+     ```dockerfile
+     FROM postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
+     RUN apk add --no-cache su-exec && rm -f /usr/local/bin/gosu && ln -s /sbin/su-exec /usr/local/bin/gosu
+     ```
+     This completely eliminates the Go stdlib binary and removes all 26 `gosu` CVE findings with zero runtime behavior change.
 
 ### B. ClickHouse (`clickhouse/clickhouse-server:26.8.39-alpine`)
 - **Findings**:

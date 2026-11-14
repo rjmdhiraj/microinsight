@@ -57,7 +57,7 @@ flowchart TD
         WebUI["Next.js / React / Tailwind v4\n(shadcn/ui CSS-first @theme)"]
     end
 
-    ClientApplications -->|"OTLP/HTTP (Unified Header: x-api-key)"| IngestGW
+    ClientApplications -->|"OTLP/HTTP (Unified Header: x-microinsight-api-key)"| IngestGW
     IngestGW --> KeyValidator
     KeyValidator <-->|"Lookup SHA-256 Key (300s TTL)"| RedisDB
     KeyValidator --> Redactor
@@ -804,9 +804,9 @@ $$w'_{\text{topo}} = \frac{0.35}{0.75} \approx 0.467, \quad w'_{\text{temp}} = \
 All endpoints are declared in strict route declaration order: static endpoints precede parameterized path matches.
 
 ### 1. Ingestion Gateway (OTLP/HTTP - Public with API Key)
-- `POST /v1/traces` - Ingest OTLP spans (Unified Header: `x-api-key`, fallback: `x-microinsight-api-key`)
-- `POST /v1/metrics` - Ingest OTLP resource metrics (Unified Header: `x-api-key`, fallback: `x-microinsight-api-key`)
-- `POST /v1/logs` - Ingest OTLP logs (Unified Header: `x-api-key`, fallback: `x-microinsight-api-key`)
+- `POST /v1/traces` - Ingest OTLP spans (Unified Header: `x-microinsight-api-key`)
+- `POST /v1/metrics` - Ingest OTLP resource metrics (Unified Header: `x-microinsight-api-key`)
+- `POST /v1/logs` - Ingest OTLP logs (Unified Header: `x-microinsight-api-key`)
 
 ### 2. Authentication, Sessions & Pre-Auth
 - `POST /api/v1/auth/register` - Create user and default organization

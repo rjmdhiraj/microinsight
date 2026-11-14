@@ -144,25 +144,25 @@ async def test_post_deployment_event_api_key_auth(async_client: AsyncClient, pg_
     # 2. Invalid API key -> 401
     res_bad_auth = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": "pk_live_invalid_key_xyz"},
+        headers={"x-microinsight-api-key": "pk_live_invalid_key_xyz"},
         json={"service_name": "paymentservice", "version": "v2.1.0"}
     )
     assert res_bad_auth.status_code == 401
 
-    # 2b. Item 7: Restrict deployment auth to strictly 'x-api-key' header (other forms rejected)
+    # 2b. Restrict deployment auth strictly to unified 'x-microinsight-api-key' header (other forms rejected)
     res_alt_header = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-microinsight-api-key": raw_key},
+        headers={"x-api-key": raw_key},
         json={"service_name": "paymentservice", "version": "v2.1.0"}
     )
     assert res_alt_header.status_code == 401
-    assert "Missing required 'x-api-key' header" in res_alt_header.json()["detail"]
+    assert "Missing required 'x-microinsight-api-key' header" in res_alt_header.json()["detail"]
 
-    # 3. Valid API key with x-api-key -> 201 Created
+    # 3. Valid API key with x-microinsight-api-key -> 201 Created
     now = datetime.now(timezone.utc)
     res_valid = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": raw_key},
+        headers={"x-microinsight-api-key": raw_key},
         json={
             "service_name": "paymentservice",
             "version": "v2.1.0",
@@ -185,7 +185,7 @@ async def test_post_deployment_event_api_key_auth(async_client: AsyncClient, pg_
     # 4. GET /api/v1/events/deployments verifies persistence
     list_res = await async_client.get(
         "/api/v1/events/deployments",
-        headers={"x-api-key": raw_key}
+        headers={"x-microinsight-api-key": raw_key}
     )
     assert list_res.status_code == 200
     items = list_res.json()
@@ -205,7 +205,7 @@ async def test_deployments_tenant_isolation_rls(async_client: AsyncClient, pg_ap
     # Tenant A creates deployment
     res_a = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": key_a},
+        headers={"x-microinsight-api-key": key_a},
         json={"service_name": "authservice", "version": "v1.0.0"}
     )
     assert res_a.status_code == 201
@@ -214,7 +214,7 @@ async def test_deployments_tenant_isolation_rls(async_client: AsyncClient, pg_ap
     # Tenant B queries deployments -> Must not see Tenant A's record
     res_b = await async_client.get(
         "/api/v1/events/deployments",
-        headers={"x-api-key": key_b}
+        headers={"x-microinsight-api-key": key_b}
     )
     assert res_b.status_code == 200
     items_b = res_b.json()
@@ -235,7 +235,7 @@ async def test_deployment_length_caps_and_rate_limiting(async_client: AsyncClien
     # 1. Service name length cap (> 128 chars) -> 422
     res_long_name = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": raw_key},
+        headers={"x-microinsight-api-key": raw_key},
         json={"service_name": "x" * 129, "version": "v1.0.0"}
     )
     assert res_long_name.status_code == 422
@@ -243,7 +243,7 @@ async def test_deployment_length_caps_and_rate_limiting(async_client: AsyncClien
     # 2. Version length cap (> 64 chars) -> 422
     res_long_ver = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": raw_key},
+        headers={"x-microinsight-api-key": raw_key},
         json={"service_name": "valid-service", "version": "v" * 65}
     )
     assert res_long_ver.status_code == 422
@@ -252,7 +252,7 @@ async def test_deployment_length_caps_and_rate_limiting(async_client: AsyncClien
     huge_metadata = {"blob": "a" * 20000}
     res_huge_meta = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": raw_key},
+        headers={"x-microinsight-api-key": raw_key},
         json={"service_name": "valid-service", "version": "v1.0.0", "metadata": huge_metadata}
     )
     assert res_huge_meta.status_code == 422
@@ -265,7 +265,7 @@ async def test_deployment_length_caps_and_rate_limiting(async_client: AsyncClien
     for i in range(60):
         resp = await async_client.post(
             "/api/v1/events/deployments",
-            headers={"x-api-key": raw_key},
+            headers={"x-microinsight-api-key": raw_key},
             json={"service_name": f"svc-{i}", "version": "v1.0"}
         )
         assert resp.status_code == 201
@@ -273,7 +273,7 @@ async def test_deployment_length_caps_and_rate_limiting(async_client: AsyncClien
     # 61st request triggers rate limit -> 429
     res_rate_limited = await async_client.post(
         "/api/v1/events/deployments",
-        headers={"x-api-key": raw_key},
+        headers={"x-microinsight-api-key": raw_key},
         json={"service_name": "svc-overflow", "version": "v1.0"}
     )
     assert res_rate_limited.status_code == 429

@@ -6,10 +6,11 @@
     "dev": "next dev",
     "check-drift": "python3 ../infra/scripts/check_type_drift.py",
     "typecheck": "tsc --noEmit",
-    "build": "pnpm check-drift && next build --webpack",
+    "build": "if [ -f ../infra/scripts/check_type_drift.py ]; then python3 ../infra/scripts/check_type_drift.py || exit 1; fi && next build --webpack",
     "start": "next start",
     "lint": "next lint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.0",

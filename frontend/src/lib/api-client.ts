@@ -17,6 +17,8 @@ import {
   PasswordResetRequest,
   PasswordResetConfirmRequest,
   UserMeResponse,
+  ApiKeyListResponse,
+  CreateApiKeyResponse,
   IncidentListResponse,
   IncidentDetailResponse,
   IncidentStatusUpdateRequest,
@@ -70,7 +72,7 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
   const method = (fetchOptions.method || "GET").toUpperCase();
 
   let url = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-  if (!url.startsWith("/api")) {
+  if (!url.startsWith("/api/")) {
     url = `/api/v1${url}`;
   }
 
@@ -162,19 +164,35 @@ export const api = {
         method: "GET",
       }),
     forgotPassword: (data: PasswordResetRequest) =>
-      apiRequest<{ status: string; message: string }>("/auth/forgot-password", {
+      apiRequest<{ status: string; message: string }>("/auth/password-reset-request", {
         method: "POST",
         body: JSON.stringify(data),
       }),
     resetPassword: (data: PasswordResetConfirmRequest) =>
-      apiRequest<{ status: string; message: string }>("/auth/reset-password", {
+      apiRequest<{ status: string; message: string }>("/auth/password-reset-confirm", {
         method: "POST",
         body: JSON.stringify(data),
       }),
-    acceptInvite: (token: string, password?: string) =>
-      apiRequest<{ status: string; message: string }>("/invites/accept", {
+    acceptInvite: (token: string) =>
+      apiRequest<{ status: string; message: string }>(`/orgs/invites/${encodeURIComponent(token)}/accept`, {
         method: "POST",
-        body: JSON.stringify({ token, password }),
+      }),
+  },
+
+  // Ingestion API Keys (Owner-only mutation)
+  apikeys: {
+    list: () =>
+      apiRequest<ApiKeyListResponse>("/api-keys", {
+        method: "GET",
+      }),
+    create: (name: string) =>
+      apiRequest<CreateApiKeyResponse>("/api-keys", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      }),
+    revoke: (id: string) =>
+      apiRequest<{ status: string; message: string }>(`/api-keys/${encodeURIComponent(id)}`, {
+        method: "DELETE",
       }),
   },
 
