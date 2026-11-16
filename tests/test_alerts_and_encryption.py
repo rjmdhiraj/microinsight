@@ -933,7 +933,8 @@ async def test_escalation_rule_unacknowledged_vs_acknowledged(pg_app_conn: async
     assert str(inc_a_id) in dispatched_inc_ids
     assert str(inc_b_id) not in dispatched_inc_ids
 
-    # Verify database dispatch records
+    # Verify database dispatch records under tenant context
+    await pg_app_conn.execute("SELECT set_config('app.current_org_id', $1, false);", org_id)
     esc_row_a = await pg_app_conn.fetchrow(
         "SELECT dispatch_type, status FROM alert_dispatches WHERE incident_id = $1;",
         inc_a_id

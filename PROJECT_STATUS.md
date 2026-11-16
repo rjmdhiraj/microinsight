@@ -76,11 +76,28 @@
   - **Credential Security & Token Redaction**: Zero credentials, tokens, or emails stored in `localStorage` or `sessionStorage`. Browser manages httpOnly, Secure, SameSite=Lax session cookies. Double-submit CSRF protection automatically sends `x-csrf-token` header on mutating methods. Query tokens scrubbed from browser history via `history.replaceState`.
   - **Password Rules & Anti-Enumeration**: 5-rule client-side password checklist paired with server-side validation. Identical generic messages for login failures, registration, and password reset requests preventing user enumeration. Repeated failed logins return HTTP 429 lockout.
   - **Role-Based Access Control (RBAC)**: Enforced Owner vs Member boundaries. Workspace Settings view displays active role, presents member permissions notices, and restricts API key generation to Owners (`require_owner_session` returns 403 Forbidden with accessible alert banner).
+  - **Step 2 Follow-Up Deliverables**:
+    - Backend diff explanation for `backend/app/api/auth.py` in commit `850db06`.
+    - `IMAGE_PLAN.md` corrected to document exact contents of `postgres:16-alpine` and pinned Trivy `0.60.0`.
+    - Owner-only controls hidden from Members in UI with Playwright assertion while preserving backend 403 guard.
+    - Playwright assertions verifying zero tokens, passwords, sessions, or emails in `localStorage` and `sessionStorage`.
+    - Password reset token reuse and true expiry enforcement (tested by setting `expires_at` in DB).
+    - Rate limit lockout tests verifying second email from same client is not locked, and lockout timer expiry.
+    - Full invite flow: Owner invites -> outbox -> new user registers and accepts invite -> joins as Member.
+    - Automated Axe accessibility scan across all auth pages (WCAG 2.1 AA) and keyboard-only login test.
+    - E2E test data cleanup via `/api/v1/auth/test-cleanup` preserving seeded demo users and organizations.
+- **Frontend on Real APIs (`Task 9 - Step 3: Incident List, Incident Detail & Lifecycle Actions`) [done]**:
+  - **Incident List on Real Endpoints**: Filter by status (`all`, `open`, `acknowledged`, `resolved`) and severity (`all`, `critical`, `major`, `minor`), pagination (10 items/page), loading skeletons, empty state with filter reset, and error retry state. Zero imports of `@/lib/mock-data`.
+  - **Incident Detail & Root Cause Display**: Header with root cause candidate, status badge, severity badge, timestamps, prominent low-confidence warning banner (`"Further investigation required: Confidence score is below threshold (40%). Root cause hypothesis is inconclusive."` when score $< 0.40$).
+  - **Objective Confidence Popover**: Accessible modal dialog (`role="dialog"`) rendering objective ranking formula ($\text{Confidence} = 0.35 \times C_{\text{topo}} + 0.25 \times C_{\text{temp}} + 0.25 \times C_{\text{logs}} + 0.15 \times C_{\text{dev}}$), component weights ($35\%$, $25\%$, $25\%$, $15\%$), and stored component breakdown values.
+  - **Four Visually Distinct Evidence Tiers**: Rendered across four distinct visual hierarchies (neutral solid, accent outline, dashed amber, green-tinted remediation) with stored counts accounting (e.g. `"Showing 5 of 12 stored items"`). Deployment events prominently tagged with `"correlated, not proven"` badge. Supporting telemetry viewer with correlated trace spans (copy-to-clipboard) and plain-text error logs.
+  - **Lifecycle Actions & Audit Timeline**: Real API state transitions (`Acknowledge`, `Resolve`, `Reopen`, `Assign` to team member). Chronological audit trail rendered from `/api/v1/incidents/{incident_id}/timeline`. Clear 409 Conflict handling banner for invalid or out-of-order state transitions.
+  - **Plain-Text XSS Security Guarantee**: Strict text-node rendering for all log messages, evidence titles, descriptions, and attributes. Malicious `<script>` and `<img>` payloads verified to render as plain text without execution.
   - **Test Suite Verification**:
-    - Vitest: 31/31 unit tests passing across `auth-guard.test.ts`, `auth-utils.test.ts`, `api-client.test.ts`, and `no-mock-data-in-app.test.ts`.
-    - Playwright: 7/7 E2E tests passing against live containers covering registration, email outbox verification, login, dashboard navigation, logout, wrong password anti-enumeration, account lockout, expired reset tokens, open-redirect defense, and member RBAC rejection.
-    - Screenshots captured at 1440x900 in light and dark mode for all 7 auth flows in `docs/screenshots/step2/`.
+    - Vitest: 40/40 unit tests passing (including 8 component tests for evidence tiers, confidence popover, and plain text rendering).
+    - Playwright: 20/20 E2E tests passing against live Docker stack (11 auth & security tests + 9 incident list/detail/lifecycle tests).
     - Pytest: 84/84 backend tests passing in 12.19s.
+    - Screenshots captured at 1440x900 in light and dark mode in `docs/screenshots/step3/`.
 
 ## In progress
 - (none - ready for Task 9 / Frontend Pages)

@@ -496,3 +496,50 @@ if settings.ENVIRONMENT != "production":
         email_service.mock_outbox.clear()
         return {"status": "ok"}
 
+    @router.post("/test-expire-token", include_in_schema=False)
+    async def test_expire_token(body: dict):
+        """Forces token expiry in DB for testing true expiration handling."""
+        token = body.get("token")
+        if not token:
+            raise HTTPException(status_code=400, detail="Missing token")
+        token_hash_val = hash_token(token)
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE tokens SET expires_at = now() - INTERVAL '1 hour' WHERE token_hash = $1;",
+                token_hash_val
+            )
+        return {"status": "ok", "message": "Token expired in database"}
+
+    @router.post("/test-clear-lockout", include_in_schema=False)
+    async def test_clear_lockout(body: dict):
+        """Clears rate limit keys in Redis to simulate lockout timer expiry."""
+        email_val = body.get("email", "").lower().strip()
+        redis = await get_redis_client()
+        # Find and delete matching rate limit keys
+        keys = await redis.keys(f"ratelimit:login:*:{email_val}")
+        keys.append(f"ratelimit:login:email:{email_val}")
+        for k in keys:
+            await redis.delete(k)
+        return {"status": "ok", "message": "Lockout cleared"}
+
+    @router.post("/test-cleanup", include_in_schema=False)
+    async def test_cleanup():
+        """Cleans up test organizations, users, and credentials created during E2E runs."""
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            # Delete memberships, sessions, and tokens for test users
+            await conn.execute("""
+                DELETE FROM organization_members WHERE user_id IN (SELECT id FROM users WHERE (email LIKE '%@example.com' OR email LIKE '%@domain.com') AND email NOT IN ('demo.user@example.com', 'member.user@example.com'));
+                DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE (email LIKE '%@example.com' OR email LIKE '%@domain.com') AND email NOT IN ('demo.user@example.com', 'member.user@example.com'));
+                DELETE FROM tokens WHERE user_id IN (SELECT id FROM users WHERE (email LIKE '%@example.com' OR email LIKE '%@domain.com') AND email NOT IN ('demo.user@example.com', 'member.user@example.com'));
+                DELETE FROM invitations WHERE (email LIKE '%@example.com' OR email LIKE '%@domain.com') AND email NOT IN ('demo.user@example.com', 'member.user@example.com');
+                DELETE FROM api_keys WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE 'Acme%' OR name LIKE '%Platform%' OR name LIKE 'Test%' OR name LIKE '%E2E%');
+                DELETE FROM deployments WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE 'Acme%' OR name LIKE '%Platform%' OR name LIKE 'Test%' OR name LIKE '%E2E%');
+                DELETE FROM alert_destinations WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE 'Acme%' OR name LIKE '%Platform%' OR name LIKE 'Test%' OR name LIKE '%E2E%');
+                DELETE FROM alert_policies WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE 'Acme%' OR name LIKE '%Platform%' OR name LIKE 'Test%' OR name LIKE '%E2E%');
+                DELETE FROM organizations WHERE name LIKE 'Acme%' OR name LIKE '%Platform%' OR name LIKE 'Test%' OR name LIKE '%E2E%';
+                DELETE FROM users WHERE (email LIKE '%@example.com' OR email LIKE '%@domain.com') AND email NOT IN ('demo.user@example.com', 'member.user@example.com');
+            """)
+        return {"status": "ok", "message": "E2E test data cleaned"}
+

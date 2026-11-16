@@ -10,7 +10,7 @@ import { IncidentView } from "@/components/incident/incident-view";
 import { SettingsView } from "@/components/settings/settings-view";
 import { api, ApiError } from "@/lib/api-client";
 import { getSafeRedirectUrl } from "@/lib/auth-utils";
-import { UserMeResponse } from "@/types/api";
+import { UserMeResponse, IncidentItem } from "@/types/api";
 import {
   Activity,
   Server,
@@ -23,7 +23,6 @@ import {
 } from "lucide-react";
 import {
   MOCK_TOPOLOGY_NODES,
-  MOCK_INCIDENTS_LIST,
 } from "@/lib/mock-data";
 
 interface AppShellProps {
@@ -41,6 +40,17 @@ export function AppShell({ children }: AppShellProps) {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [environment, setEnvironment] = useState("production");
   const [timeRange, setTimeRange] = useState("Last 1h");
+  const [recentIncidents, setRecentIncidents] = useState<IncidentItem[]>([]);
+
+  // Fetch real open incidents for overview preview
+  useEffect(() => {
+    if (currentUser) {
+      api.incidents
+        .list({ status: "open" })
+        .then((res) => setRecentIncidents(res.incidents || []))
+        .catch(() => {});
+    }
+  }, [currentUser]);
 
   // Authentication & Session Guard
   useEffect(() => {
@@ -190,8 +200,10 @@ export function AppShell({ children }: AppShellProps) {
 
         {/* Scrollable View Content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-          {/* Sample Data Disclaimer Banner */}
-          <SampleDataBadge variant="banner" />
+          {/* Sample Data Disclaimer Banner - Only shown when viewing mock overview/topology (Step 4), hidden on real incidents and settings pages */}
+          {activeTab !== "incidents" && activeTab !== "rca" && activeTab !== "settings" && !children && (
+            <SampleDataBadge variant="banner" />
+          )}
 
           {children || (
             activeTab === "incidents" || activeTab === "rca" ? (
@@ -298,41 +310,47 @@ export function AppShell({ children }: AppShellProps) {
                       <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">Active Incidents & RCA</h2>
                     </div>
                     <span className="text-[11px] text-[var(--color-text-tertiary)] font-mono">
-                      {MOCK_INCIDENTS_LIST.length} total
+                      {recentIncidents.length} active
                     </span>
                   </div>
 
                   <div className="space-y-2.5">
-                    {MOCK_INCIDENTS_LIST.map((inc) => (
-                      <div
-                        key={inc.id}
-                        onClick={() => setActiveTab("incidents")}
-                        className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] hover:border-[var(--accent)] cursor-pointer transition-all space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="font-medium text-xs text-[var(--color-text-primary)] leading-snug">
-                            {inc.title}
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 text-[10px] font-semibold rounded-full shrink-0 ${
-                              inc.confidence >= 0.8
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                                : inc.confidence >= 0.5
-                                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
-                                : "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border border-zinc-500/20"
-                            }`}
-                          >
-                            {(inc.confidence * 100).toFixed(0)}% &middot; {inc.confidence_label}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-4 text-[11px] text-[var(--color-text-secondary)]">
-                          <span>Root cause: <strong className="font-semibold text-[var(--color-text-primary)]">{inc.root_cause_service}</strong></span>
-                          <span>&bull;</span>
-                          <span>Affected: {inc.affected_services.join(", ")}</span>
-                        </div>
+                    {recentIncidents.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-[var(--color-text-secondary)] border border-dashed border-[var(--border)] rounded-xl">
+                        No active open incidents. System operating within normal baselines.
                       </div>
-                    ))}
+                    ) : (
+                      recentIncidents.map((inc) => (
+                        <div
+                          key={inc.id}
+                          onClick={() => setActiveTab("incidents")}
+                          className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] hover:border-[var(--accent)] cursor-pointer transition-all space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="font-medium text-xs text-[var(--color-text-primary)] leading-snug">
+                              {inc.title}
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-semibold rounded-full shrink-0 ${
+                                inc.confidence >= 0.65
+                                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                  : inc.confidence >= 0.40
+                                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                                  : "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border border-zinc-500/20"
+                              }`}
+                            >
+                              {(inc.confidence * 100).toFixed(0)}% &middot; {inc.confidence_label}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-4 text-[11px] text-[var(--color-text-secondary)]">
+                            <span>Root cause: <strong className="font-semibold text-[var(--color-text-primary)]">{inc.root_cause_service}</strong></span>
+                            <span>&bull;</span>
+                            <span>Affected: {inc.affected_services.join(", ")}</span>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 

@@ -19,6 +19,7 @@ import {
   UserMeResponse,
   ApiKeyListResponse,
   CreateApiKeyResponse,
+  IncidentItem,
   IncidentListResponse,
   IncidentDetailResponse,
   IncidentStatusUpdateRequest,
@@ -28,6 +29,7 @@ import {
   OverviewSeriesResponse,
   ServiceListResponse,
   ServiceDetail,
+  OrgMemberListResponse,
 } from "../types/api";
 
 export class ApiError extends Error {
@@ -198,7 +200,7 @@ export const api = {
 
   // Incidents & RCA
   incidents: {
-    list: (params?: { status?: string; limit?: number; offset?: number }) =>
+    list: (params?: { status?: string; severity?: string; limit?: number; offset?: number }) =>
       apiRequest<IncidentListResponse>("/incidents", {
         method: "GET",
         params,
@@ -208,17 +210,25 @@ export const api = {
         method: "GET",
       }),
     updateStatus: (id: string, data: IncidentStatusUpdateRequest) =>
-      apiRequest<IncidentDetailResponse>(`/incidents/${id}/status`, {
-        method: "POST",
+      apiRequest<IncidentItem>(`/incidents/${id}/status`, {
+        method: "PATCH",
         body: JSON.stringify(data),
       }),
     assign: (id: string, data: IncidentAssignRequest) =>
-      apiRequest<IncidentDetailResponse>(`/incidents/${id}/assign`, {
-        method: "POST",
+      apiRequest<IncidentItem>(`/incidents/${id}/assign`, {
+        method: "PATCH",
         body: JSON.stringify(data),
       }),
     timeline: (id: string) =>
       apiRequest<IncidentTimelineResponse>(`/incidents/${id}/timeline`, {
+        method: "GET",
+      }),
+  },
+
+  // Organizations & Members
+  orgs: {
+    listMembers: () =>
+      apiRequest<OrgMemberListResponse>("/orgs/members", {
         method: "GET",
       }),
   },

@@ -186,7 +186,7 @@ export function Sidebar({
                     MicroInsight
                   </div>
                   <div className="text-[10px] text-[var(--color-text-tertiary)] leading-tight flex items-center gap-1">
-                    <span>Acme Production</span>
+                    <span>{currentUser?.org_name || "Workspace"}</span>
                     <ShieldCheck className="w-2.5 h-2.5 text-emerald-500" />
                   </div>
                 </div>
@@ -254,6 +254,7 @@ export function Sidebar({
               return (
                 <button
                   key={item.id}
+                  data-nav={item.id}
                   onClick={() => onSelectTab(item.id)}
                   title={collapsed ? item.label : undefined}
                   className={`flex items-center w-full px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all ${

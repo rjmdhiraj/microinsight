@@ -38,7 +38,13 @@ Below is the verified Trivy security scan report split strictly between Operatin
     - **High**: 25 (Go runtime stdlib HTTP/2, net/url, crypto/tls denial-of-service issues in `gosu`).
 
 #### Architecture Decision: Gosu in Postgres Alpine Base Image
-1. **Root Cause**: The official Docker Library PostgreSQL alpine image bundles `/usr/local/bin/gosu` to execute entrypoint privilege de-escalation from `root` to `postgres` (`gosu postgres postgres`). The upstream maintainers compiled `gosu` with Go stdlib v1.24.6, which contains CVE-2025-68121 (crypto/tls session resumption certificate validation).
+1. **Root Cause & Verified Image Contents**:
+   - Verified inside running `postgres:16-alpine`:
+     - `/usr/local/bin/gosu` is a 1.8MB standalone Go binary compiled with Go stdlib v1.24.6.
+     - `/usr/local/bin/su-exec` is a symlink pointing directly to `gosu` (`su-exec -> gosu`).
+     - `/sbin/su-exec` is NOT present in the default image (Alpine native `su-exec` package is not installed by upstream Docker Library).
+   - Upstream Docker Library Alpine image maintainers bundle the compiled Go `gosu` binary to execute entrypoint privilege de-escalation from `root` to `postgres` (`gosu postgres postgres`).
+   - Because `gosu` was compiled with Go stdlib v1.24.6, Trivy detects CVE-2025-68121 (crypto/tls session resumption certificate validation) plus 25 associated Go runtime stdlib CVEs inside the binary.
 2. **Threat Model & Exploitability Analysis**:
    - `gosu` is invoked strictly once at container launch as a local CLI wrapper for process exec.
    - `gosu` never listens on network sockets, never initiates outbound TLS connections, and never parses untrusted network inputs.
@@ -49,9 +55,13 @@ Below is the verified Trivy security scan report split strictly between Operatin
    - **Zero-CVE Production Hardening**: Replace `gosu` with Alpine's native C-based `su-exec` utility via a minimal derived `infra/postgres/Dockerfile`:
      ```dockerfile
      FROM postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
-     RUN apk add --no-cache su-exec && rm -f /usr/local/bin/gosu && ln -s /sbin/su-exec /usr/local/bin/gosu
+     # Install native Alpine C utility su-exec (/sbin/su-exec), remove Go binary, and update symlinks
+     RUN apk add --no-cache su-exec && \
+         rm -f /usr/local/bin/gosu /usr/local/bin/su-exec && \
+         ln -s /sbin/su-exec /usr/local/bin/gosu && \
+         ln -s /sbin/su-exec /usr/local/bin/su-exec
      ```
-     This completely eliminates the Go stdlib binary and removes all 26 `gosu` CVE findings with zero runtime behavior change.
+     This completely eliminates the 1.8MB Go stdlib binary and removes all 26 `gosu` CVE findings with zero runtime behavior change.
 
 ### B. ClickHouse (`clickhouse/clickhouse-server:26.8.39-alpine`)
 - **Findings**:

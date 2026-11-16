@@ -72,7 +72,7 @@ export function AuthCard({
             <div
               role="alert"
               aria-live="polite"
-              className="mb-5 flex items-start gap-2.5 p-3 rounded-lg border border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400 text-xs leading-relaxed"
+              className="mb-5 flex items-start gap-2.5 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400 text-xs leading-relaxed"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1 font-medium">{error}</div>
@@ -84,7 +84,7 @@ export function AuthCard({
             <div
               role="status"
               aria-live="polite"
-              className="mb-5 flex items-start gap-2.5 p-3 rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs leading-relaxed"
+              className="mb-5 flex items-start gap-2.5 p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs leading-relaxed"
             >
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1 font-medium">{success}</div>

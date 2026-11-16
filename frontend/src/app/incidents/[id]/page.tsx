@@ -1,16 +1,25 @@
 "use client";
 
-import React from "react";
+import React, { use } from "react";
 import { AppShell } from "@/components/layout/app-shell";
 import { IncidentView } from "@/components/incident/incident-view";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter, useParams } from "next/navigation";
 
-export default function IncidentDetailPage() {
+export default function IncidentDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const router = useRouter();
+  const resolvedParams = React.use(params);
+  const incidentId = resolvedParams.id;
 
   return (
     <AppShell>
-      <IncidentView onBackToOverview={() => router.push("/")} />
+      <IncidentView
+        initialIncidentId={incidentId}
+        onBackToOverview={() => router.push("/")}
+      />
     </AppShell>
   );
 }

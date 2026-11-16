@@ -231,16 +231,14 @@ async def accept_invite(
 
     # Update active session org_id in DB and purge Redis cache
     async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE sessions SET org_id = $1 WHERE id = $2;",
+        s_row = await conn.fetchrow(
+            "UPDATE sessions SET org_id = $1 WHERE id = $2 RETURNING session_token_hash;",
             joined_org_id, uuid.UUID(session.session_id)
         )
 
-    redis = await get_redis_client()
-    raw_token = session.session_id  # Purge all cached sessions for user
-    # Update current session cache
-    token_hash_current = hash_token(session.session_id)
-    await redis.delete(f"session:{token_hash_current}")
+    if s_row:
+        redis = await get_redis_client()
+        await redis.delete(f"session:{s_row['session_token_hash']}")
 
     return {
         "status": "ok",

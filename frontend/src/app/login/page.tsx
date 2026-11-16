@@ -99,12 +99,6 @@ function LoginForm() {
             >
               Password
             </label>
-            <Link
-              href="/forgot-password"
-              className="text-[11px] text-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent rounded"
-            >
-              Forgot password?
-            </Link>
           </div>
           <input
             id="login-password"
@@ -118,6 +112,14 @@ function LoginForm() {
             disabled={isPending}
             className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-text text-xs placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-all disabled:opacity-50"
           />
+          <div className="flex justify-end mt-1.5">
+            <Link
+              href="/forgot-password"
+              className="text-[11px] text-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent rounded"
+            >
+              Forgot password?
+            </Link>
+          </div>
         </div>
 
         {/* Submit */}

@@ -63,6 +63,31 @@ describe("App Routes Production Hygiene", () => {
     expect(violations).toEqual([]);
   });
 
+  it("verifies no files in frontend/src/components/incident/ import mock-data", () => {
+    const incidentCompDir = path.resolve(__dirname, "../components/incident");
+    const compFiles = findFilesRecursive(incidentCompDir, [".ts", ".tsx", ".js", ".jsx"]);
+    expect(compFiles.length).toBeGreaterThan(0);
+
+    const violations: string[] = [];
+
+    for (const filePath of compFiles) {
+      const content = fs.readFileSync(filePath, "utf-8");
+      if (checkFileForMockImports(content)) {
+        violations.push(path.relative(incidentCompDir, filePath));
+      }
+    }
+
+    if (violations.length > 0) {
+      throw new Error(
+        `Production hygiene violation! The following incident components import mock-data:\n` +
+        violations.map(v => `  - src/components/incident/${v}`).join("\n") +
+        `\nReal incident components must consume real API data.`
+      );
+    }
+
+    expect(violations).toEqual([]);
+  });
+
   it("asserts that the mock-import checker correctly detects illegal mock imports", () => {
     const cleanContent = `import { api } from "@/lib/api-client";\nexport default function Page() {}`;
     expect(checkFileForMockImports(cleanContent)).toBe(false);

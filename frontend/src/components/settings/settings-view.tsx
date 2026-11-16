@@ -256,30 +256,37 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
           </button>
         </div>
 
-        {/* Generate Key Form */}
-        <form onSubmit={handleCreateKey} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div className="flex-1">
-            <label htmlFor="keyNameInput" className="sr-only">
-              API Key Name
-            </label>
-            <input
-              id="keyNameInput"
-              type="text"
-              placeholder="e.g. k8s-collector-prod"
-              value={newKeyName}
-              onChange={(e) => setNewKeyName(e.target.value)}
-              className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-primary)] placeholder-[var(--color-text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            />
+        {/* Generate Key Form or Member Restriction Notice */}
+        {!isOwner ? (
+          <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-xs text-[var(--color-text-secondary)]">
+            <p className="font-medium text-[var(--color-text-primary)] mb-1">Restricted Access</p>
+            <p>Only organization owners can generate or revoke ingestion API keys. Active API keys are listed below for reference.</p>
           </div>
-          <button
-            type="submit"
-            disabled={!newKeyName.trim() || isCreatingKey}
-            className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-xl bg-[var(--color-text-primary)] text-[var(--background)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{isCreatingKey ? "Generating..." : "Generate API Key"}</span>
-          </button>
-        </form>
+        ) : (
+          <form onSubmit={handleCreateKey} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div className="flex-1">
+              <label htmlFor="keyNameInput" className="sr-only">
+                API Key Name
+              </label>
+              <input
+                id="keyNameInput"
+                type="text"
+                placeholder="e.g. k8s-collector-prod"
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-primary)] placeholder-[var(--color-text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!newKeyName.trim() || isCreatingKey}
+              className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-xl bg-[var(--color-text-primary)] text-[var(--background)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isCreatingKey ? "Generating..." : "Generate API Key"}</span>
+            </button>
+          </form>
+        )}
 
         {/* Active Keys Table / Empty State */}
         <div className="space-y-3">
@@ -316,14 +323,16 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => handleRevokeKey(k.id)}
-                    className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
-                    title="Revoke API key"
-                    aria-label={`Revoke API key ${k.name}`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {isOwner && (
+                    <button
+                      onClick={() => handleRevokeKey(k.id)}
+                      className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
+                      title="Revoke API key"
+                      aria-label={`Revoke API key ${k.name}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

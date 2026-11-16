@@ -65,7 +65,7 @@ export function TopBar({
         )}
 
         <div className="flex items-center gap-2 text-xs font-medium">
-          <span className="text-[var(--color-text-secondary)]">Acme Org</span>
+          <span className="text-[var(--color-text-secondary)]">{currentUser?.org_name || "Workspace"}</span>
           <span className="text-[var(--color-text-tertiary)]">/</span>
           <span className="font-semibold text-[var(--color-text-primary)]">{activeTabTitle}</span>
         </div>

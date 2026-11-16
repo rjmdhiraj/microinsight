@@ -311,6 +311,7 @@ async def list_anomalies(
 )
 async def list_incidents(
     status_filter: Optional[str] = Query(None, alias="status"),
+    severity_filter: Optional[str] = Query(None, alias="severity"),
     session: AuthenticatedSession = Depends(get_current_session)
 ):
     """Lists active and historical incidents with heuristic RCA confidence scores."""
@@ -324,8 +325,11 @@ async def list_incidents(
         """
         params = [uuid.UUID(session.org_id)]
         if status_filter:
-            query += " AND i.status = $2"
             params.append(status_filter)
+            query += f" AND i.status = ${len(params)}"
+        if severity_filter:
+            params.append(severity_filter)
+            query += f" AND i.severity = ${len(params)}"
         query += " ORDER BY i.started_at DESC LIMIT 50;"
 
         inc_rows = await conn.fetch(query, *params)
@@ -1005,6 +1009,9 @@ async def get_incident_timeline(
                 payload_data = {}
         elif not isinstance(payload_data, dict):
             payload_data = {}
+
+        if "description" not in payload_data and r["description"]:
+            payload_data["description"] = r["description"]
 
         items.append(
             IncidentEventItem(
