@@ -1,6 +1,7 @@
 import { test, expect, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import * as path from "path";
+import { testDb } from "./helpers/test-db";
 
 const SCREENSHOT_DIR = path.resolve(__dirname, "../../docs/screenshots/step2");
 
@@ -40,10 +41,9 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test.afterAll(async ({ request }) => {
-    // Follow-up Item (9): Clean up test users and organizations created during test runs
-    const cleanupRes = await request.post("/api/v1/auth/test-cleanup");
-    expect(cleanupRes.ok()).toBeTruthy();
+  test.afterAll(async () => {
+    // Clean up test users and organizations created during test runs via direct DB helper
+    testDb.cleanupOrg("Acme%", "%@example.com");
   });
 
   test("1. Sign up -> Verify via mock outbox -> Log in -> Reach app shell -> Assert no sensitive storage -> Log out", async ({
@@ -80,17 +80,12 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
       page.getByText("We have sent a verification email to your address.")
     ).toBeVisible();
 
-    // Retrieve verification token from mock email outbox
-    const outboxRes = await request.get("/api/v1/auth/test-outbox");
-    expect(outboxRes.ok()).toBeTruthy();
-    const outbox = await outboxRes.json();
-    const emailMsg = outbox
-      .reverse()
-      .find((m: any) => m.to_email === ownerEmail.toLowerCase());
+    // Retrieve verification token directly from test Redis outbox
+    const emailMsg = testDb.getLatestEmail(ownerEmail);
     expect(emailMsg).toBeDefined();
-    expect(emailMsg.token).toBeTruthy();
+    expect(emailMsg?.token).toBeTruthy();
 
-    const verificationToken = emailMsg.token;
+    const verificationToken = emailMsg!.token!;
 
     // Navigate to /verify-email with the token
     await page.goto(`/verify-email?token=${verificationToken}`);
@@ -179,11 +174,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: testEmail, password: testPassword },
     });
-    const outboxRes = await request.get("/api/v1/auth/test-outbox");
-    const outbox = await outboxRes.json();
-    const emailMsg = outbox
-      .reverse()
-      .find((m: any) => m.to_email === testEmail.toLowerCase());
+    const emailMsg = testDb.getLatestEmail(testEmail);
     if (emailMsg?.token) {
       await request.post("/api/v1/auth/verify-email", {
         data: { token: emailMsg.token },
@@ -224,9 +215,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: secondEmail, password: validPassword },
     });
-    const outboxRes = await request.get("/api/v1/auth/test-outbox");
-    const outbox = await outboxRes.json();
-    const msg = outbox.reverse().find((m: any) => m.to_email === secondEmail.toLowerCase());
+    const msg = testDb.getLatestEmail(secondEmail);
     if (msg?.token) {
       await request.post("/api/v1/auth/verify-email", { data: { token: msg.token } });
     }
@@ -261,8 +250,8 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.waitForURL("**/login", { timeout: 10000 });
 
-    // Follow-up Item (6b): Lockout expiration allows login attempts again
-    await request.post("/api/v1/auth/test-clear-lockout", { data: { email: targetEmail } });
+    // Follow-up Item (6b): Lockout expiration allows login attempts again via direct Redis clear
+    testDb.clearLockout(targetEmail);
 
     // Attempt login with targetEmail after lock expiry -> receives 401 invalid password instead of 429 lockout
     await page.fill("#login-email", targetEmail);
@@ -312,18 +301,14 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: userEmail, password: initialPassword },
     });
-    const outboxRes1 = await request.get("/api/v1/auth/test-outbox");
-    const outbox1 = await outboxRes1.json();
-    const verifyMsg = outbox1.reverse().find((m: any) => m.to_email === userEmail.toLowerCase());
-    await request.post("/api/v1/auth/verify-email", { data: { token: verifyMsg.token } });
+    const verifyMsg = testDb.getLatestEmail(userEmail);
+    await request.post("/api/v1/auth/verify-email", { data: { token: verifyMsg?.token } });
 
     // Request password reset token 1
     await request.post("/api/v1/auth/password-reset-request", { data: { email: userEmail } });
-    const outboxRes2 = await request.get("/api/v1/auth/test-outbox");
-    const outbox2 = await outboxRes2.json();
-    const resetMsg1 = outbox2.reverse().find((m: any) => m.to_email === userEmail.toLowerCase() && m.subject.includes("Reset"));
+    const resetMsg1 = testDb.getLatestEmail(userEmail);
     expect(resetMsg1?.token).toBeTruthy();
-    const token1 = resetMsg1.token;
+    const token1 = resetMsg1!.token!;
 
     // Use token 1 once -> Success (200)
     const resetRes1 = await request.post("/api/v1/auth/password-reset-confirm", {
@@ -341,15 +326,12 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
 
     // Request password reset token 2
     await request.post("/api/v1/auth/password-reset-request", { data: { email: userEmail } });
-    const outboxRes3 = await request.get("/api/v1/auth/test-outbox");
-    const outbox3 = await outboxRes3.json();
-    const resetMsg2 = outbox3.reverse().find((m: any) => m.to_email === userEmail.toLowerCase() && m.token !== token1);
+    const resetMsg2 = testDb.getLatestEmail(userEmail);
     expect(resetMsg2?.token).toBeTruthy();
-    const token2 = resetMsg2.token;
+    const token2 = resetMsg2!.token!;
 
-    // Set token 2 expiry in DB to 1 hour in the past
-    const expireRes = await request.post("/api/v1/auth/test-expire-token", { data: { token: token2 } });
-    expect(expireRes.ok()).toBeTruthy();
+    // Set token 2 expiry in DB to 1 hour in the past via direct DB helper
+    testDb.expireToken(userEmail, "password_reset");
 
     // Attempt password reset with expired token 2 -> Rejection (400 Bad Request)
     const expiredAttempt = await request.post("/api/v1/auth/password-reset-confirm", {
@@ -372,14 +354,10 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: userEmail, password: userPassword },
     });
-    const outboxRes = await request.get("/api/v1/auth/test-outbox");
-    const outbox = await outboxRes.json();
-    const emailMsg = outbox
-      .reverse()
-      .find((m: any) => m.to_email === userEmail.toLowerCase());
+    const emailMsg = testDb.getLatestEmail(userEmail);
     expect(emailMsg?.token).toBeTruthy();
     await request.post("/api/v1/auth/verify-email", {
-      data: { token: emailMsg.token },
+      data: { token: emailMsg!.token },
     });
 
     // Attempt open-redirect attack
@@ -413,17 +391,15 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: ownerEmail, password: ownerPassword, full_name: "Owner User" },
     });
-    const outbox1 = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const ownerMsg = outbox1.reverse().find((m: any) => m.to_email === ownerEmail.toLowerCase());
-    await request.post("/api/v1/auth/verify-email", { data: { token: ownerMsg.token } });
+    const ownerMsg = testDb.getLatestEmail(ownerEmail);
+    await request.post("/api/v1/auth/verify-email", { data: { token: ownerMsg?.token } });
 
     // 2. Create and verify Member user
     await request.post("/api/v1/auth/register", {
       data: { email: memberEmail, password: memberPassword, full_name: "Member Bob" },
     });
-    const outbox2 = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const memberMsg = outbox2.reverse().find((m: any) => m.to_email === memberEmail.toLowerCase());
-    await request.post("/api/v1/auth/verify-email", { data: { token: memberMsg.token } });
+    const memberMsg = testDb.getLatestEmail(memberEmail);
+    await request.post("/api/v1/auth/verify-email", { data: { token: memberMsg?.token } });
 
     // 3. Owner logs in via API to invite Member to organization
     const ownerLoginRes = await request.post("/api/v1/auth/login", {
@@ -437,8 +413,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     });
     expect(inviteRes.ok()).toBeTruthy();
 
-    const outbox3 = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const inviteMsg = outbox3.reverse().find((m: any) => m.to_email === memberEmail.toLowerCase() && m.token);
+    const inviteMsg = testDb.getLatestEmail(memberEmail);
     expect(inviteMsg?.token).toBeTruthy();
 
     // 4. In browser: Log in as Member Bob
@@ -449,7 +424,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await page.waitForURL("**/", { timeout: 10000 });
 
     // 5. In browser: Accept the invitation to join Owner's organization
-    await page.goto(`/accept-invite?token=${inviteMsg.token}`);
+    await page.goto(`/accept-invite?token=${inviteMsg!.token}`);
     await expect(page.getByRole("heading", { name: "Accept Team Invitation" })).toBeVisible();
     await page.getByRole("button", { name: "Accept & Join Organization" }).click();
     await expect(page.getByRole("heading", { name: "Welcome to the Team" })).toBeVisible();
@@ -504,9 +479,8 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: ownerEmail, password: ownerPassword, full_name: "Team Lead" },
     });
-    const out1 = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const ownerMsg = out1.reverse().find((m: any) => m.to_email === ownerEmail.toLowerCase());
-    await request.post("/api/v1/auth/verify-email", { data: { token: ownerMsg.token } });
+    const ownerMsg = testDb.getLatestEmail(ownerEmail);
+    await request.post("/api/v1/auth/verify-email", { data: { token: ownerMsg?.token } });
 
     const ownerLogin = await request.post("/api/v1/auth/login", {
       data: { email: ownerEmail, password: ownerPassword },
@@ -521,10 +495,9 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     expect(inviteRes.ok()).toBeTruthy();
 
     // 3. Colleague receives invitation email in outbox
-    const out2 = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const inviteMsg = out2.reverse().find((m: any) => m.to_email === colleagueEmail.toLowerCase() && m.token);
+    const inviteMsg = testDb.getLatestEmail(colleagueEmail);
     expect(inviteMsg?.token).toBeTruthy();
-    const inviteToken = inviteMsg.token;
+    const inviteToken = inviteMsg!.token!;
 
     // 4. Colleague visits /accept-invite while unauthenticated
     await page.goto(`/accept-invite?token=${inviteToken}`);
@@ -535,9 +508,8 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: colleagueEmail, password: colleaguePassword, full_name: "Charlie Colleague" },
     });
-    const out3 = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const verifyMsg = out3.reverse().find((m: any) => m.to_email === colleagueEmail.toLowerCase() && m.token !== inviteToken);
-    await request.post("/api/v1/auth/verify-email", { data: { token: verifyMsg.token } });
+    const verifyMsg = testDb.getLatestEmail(colleagueEmail);
+    await request.post("/api/v1/auth/verify-email", { data: { token: verifyMsg?.token } });
 
     // 6. Colleague logs in via UI
     await page.goto("/login");
@@ -571,9 +543,8 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await request.post("/api/v1/auth/register", {
       data: { email: userEmail, password: userPassword },
     });
-    const outbox = await (await request.get("/api/v1/auth/test-outbox")).json();
-    const msg = outbox.reverse().find((m: any) => m.to_email === userEmail.toLowerCase());
-    await request.post("/api/v1/auth/verify-email", { data: { token: msg.token } });
+    const msg = testDb.getLatestEmail(userEmail);
+    await request.post("/api/v1/auth/verify-email", { data: { token: msg?.token } });
 
     await page.goto("/login");
     await expect(page.getByRole("heading", { name: "Sign in to MicroInsight" })).toBeVisible();

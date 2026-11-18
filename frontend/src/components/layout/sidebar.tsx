@@ -118,14 +118,14 @@ export function Sidebar({
           label: "Anomalies",
           icon: <AlertTriangle className="w-4 h-4" />,
           badge: 4,
-          badgeColor: "bg-amber-500/10 text-amber-500 border border-amber-500/20",
+          badgeColor: "bg-amber-500/10 text-amber-800 dark:text-amber-400 border border-amber-500/20",
         },
         {
           id: "rca",
           label: "Root Cause Analysis",
           icon: <Flame className="w-4 h-4" />,
           badge: "RCA",
-          badgeColor: "bg-rose-500/10 text-rose-500 border border-rose-500/20",
+          badgeColor: "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20",
         },
       ],
     },
@@ -137,7 +137,7 @@ export function Sidebar({
           label: "Incidents",
           icon: <Flame className="w-4 h-4" />,
           badge: 2,
-          badgeColor: "bg-rose-500/10 text-rose-500 border border-rose-500/20",
+          badgeColor: "bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20",
         },
         {
           id: "alerts",
@@ -165,9 +165,8 @@ export function Sidebar({
 
   return (
     <aside
-      className={`relative flex flex-col h-screen border-r border-[var(--border)] bg-[var(--background-subtle)] transition-all duration-200 select-none ${
-        collapsed ? "w-16" : "w-64"
-      }`}
+      className={`relative flex flex-col h-screen border-r border-[var(--border)] bg-[var(--background-subtle)] transition-all duration-200 select-none ${collapsed ? "w-16" : "w-64"
+        }`}
     >
       {/* 1. Header: Brand & Workspace Switcher */}
       <div className="flex items-center justify-between h-14 px-3.5 border-b border-[var(--border)]">
@@ -257,11 +256,10 @@ export function Sidebar({
                   data-nav={item.id}
                   onClick={() => onSelectTab(item.id)}
                   title={collapsed ? item.label : undefined}
-                  className={`flex items-center w-full px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all ${
-                    isActive
-                      ? "bg-[var(--surface)] text-[var(--color-text-primary)] shadow-xs"
-                      : "text-[var(--color-text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--color-text-primary)]"
-                  } ${collapsed ? "justify-center" : "justify-between"}`}
+                  className={`flex items-center w-full px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all ${isActive
+                    ? "bg-[var(--surface)] text-[var(--color-text-primary)] shadow-xs"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--color-text-primary)]"
+                    } ${collapsed ? "justify-center" : "justify-between"}`}
                 >
                   <div className="flex items-center gap-2.5">
                     <span className={isActive ? "text-[var(--accent)]" : "text-[var(--color-text-tertiary)]"}>
@@ -272,9 +270,8 @@ export function Sidebar({
 
                   {!collapsed && item.badge !== undefined && (
                     <span
-                      className={`px-1.5 py-0.2 text-[10px] font-semibold rounded-md ${
-                        item.badgeColor || "bg-[var(--surface-raised)] text-[var(--color-text-secondary)] border border-[var(--border)]"
-                      }`}
+                      className={`px-1.5 py-0.2 text-[10px] font-semibold rounded-md ${item.badgeColor || "bg-[var(--surface-raised)] text-[var(--color-text-secondary)] border border-[var(--border)]"
+                        }`}
                     >
                       {item.badge}
                     </span>
@@ -305,8 +302,8 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onLogout}
-                title="Sign out"
-                aria-label="Sign out of workspace"
+                title="Exit workspace"
+                aria-label="Exit workspace"
                 className="text-[10px] text-text-tertiary hover:text-rose-500 font-medium px-1.5 py-1 rounded border border-border hover:border-rose-500/30 transition-colors"
               >
                 Exit

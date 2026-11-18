@@ -169,6 +169,20 @@ export function SupportingLogs({ logs, traceIds }: SupportingLogsProps) {
                   <div className="text-[var(--color-text-primary)] leading-relaxed break-words bg-[var(--surface)] p-2.5 rounded-lg border border-[var(--border)]">
                     {message}
                   </div>
+
+                  {/* Log Attributes: Rendered strictly as plain text (never HTML) */}
+                  {(log as any).attributes && Object.keys((log as any).attributes).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                      {Object.entries((log as any).attributes).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="px-2 py-0.5 rounded bg-[var(--surface-raised)] border border-[var(--border)] font-mono text-[var(--color-text-secondary)]"
+                        >
+                          <span className="text-[var(--accent)] font-semibold">{k}</span>: {String(v)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

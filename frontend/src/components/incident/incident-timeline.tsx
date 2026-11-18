@@ -179,7 +179,12 @@ export function IncidentTimeline({ incidentId, refreshTrigger }: IncidentTimelin
 
                   {/* Contextual payload attributes if present */}
                   {evt.data && Object.keys(evt.data).length > 0 && (
-                    <div className="font-mono text-[10px] text-[var(--color-text-tertiary)] bg-[var(--background)] p-1.5 rounded border border-[var(--border)] overflow-x-auto">
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Event payload details"
+                      className="font-mono text-[10px] text-[var(--color-text-secondary)] bg-[var(--background)] p-1.5 rounded border border-[var(--border)] overflow-x-auto focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                    >
                       {JSON.stringify(evt.data)}
                     </div>
                   )}

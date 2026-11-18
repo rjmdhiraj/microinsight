@@ -25,6 +25,16 @@ from app.core.security import hash_password
 
 
 async def seed():
+    # Fix (2): The demo seed runs only when ENVIRONMENT=development
+    env = os.environ.get("ENVIRONMENT", getattr(settings, "ENVIRONMENT", "development"))
+    if env != "development":
+        sys.exit(f"Error: Demo seed is only permitted when ENVIRONMENT=development (got '{env}')")
+
+    # Fix (2): Takes password from an environment variable and never prints it
+    demo_pwd = os.environ.get("DEMO_USER_PASSWORD")
+    if not demo_pwd:
+        sys.exit("Error: DEMO_USER_PASSWORD environment variable must be set to run demo seed")
+
     print("Connecting to PostgreSQL and ClickHouse...")
     pg_conn = await asyncpg.connect(
         user=settings.POSTGRES_USER,
@@ -77,7 +87,6 @@ async def seed():
 
     # 2. Create Demo User (Owner)
     demo_email = "demo.user@example.com"
-    demo_pwd = "DemoUser2026!"
     hashed_pwd = hash_password(demo_pwd)
 
     user_row = await pg_conn.fetchrow("SELECT id FROM users WHERE email = $1;", demo_email)
@@ -405,8 +414,8 @@ async def seed():
     print("DEMO INCIDENT DATA SUCCESSFULLY SEEDED")
     print("=" * 60)
     print(f"Organization:  {demo_org_name} ({org_id})")
-    print(f"Demo Owner:    {demo_email} / {demo_pwd}")
-    print(f"Demo Member:   {member_email} / {demo_pwd}")
+    print(f"Demo Owner:    {demo_email}")
+    print(f"Demo Member:   {member_email}")
     print(f"Primary Inc:   {inc_1_id} (94% confidence, 12 evidence items)")
     print(f"Low-Conf Inc:  {inc_2_id} (32% confidence, 'Further investigation required')")
     print("=" * 60)

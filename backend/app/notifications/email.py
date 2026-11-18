@@ -1,6 +1,9 @@
+import json
 import logging
 from dataclasses import dataclass
 from typing import List, Optional
+from app.config import settings
+from app.ingest.auth import get_redis_client
 
 logger = logging.getLogger("microinsight.notifications.email")
 
@@ -14,16 +17,33 @@ class EmailMessage:
 
 
 class EmailService:
-    """Mockable email service storing outbound emails in an in-memory outbox."""
+    """Mockable email service storing outbound emails in an in-memory outbox and Redis for test fixtures."""
 
     def __init__(self):
         self.mock_outbox: List[EmailMessage] = []
+
+    async def _record_email_for_tests(self, msg: EmailMessage) -> None:
+        if settings.ENVIRONMENT != "production":
+            try:
+                redis = await get_redis_client()
+                await redis.rpush(
+                    "mock_email_outbox",
+                    json.dumps({
+                        "to_email": msg.to_email,
+                        "subject": msg.subject,
+                        "body": msg.body,
+                        "token": msg.token,
+                    })
+                )
+            except Exception as e:
+                logger.warning(f"Could not persist email to Redis test outbox: {e}")
 
     async def send_verification_email(self, to_email: str, token: str) -> None:
         subject = "Verify your MicroInsight email address"
         body = f"Click here to verify your account: https://app.microinsight.io/verify?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
         self.mock_outbox.append(msg)
+        await self._record_email_for_tests(msg)
         print(f"[EMAIL OUTBOX] Verification email dispatched to {to_email} (token: {token})", flush=True)
         logger.info(f"Verification email dispatched to {to_email} (link: https://app.microinsight.io/verify?token={token})")
 
@@ -32,6 +52,7 @@ class EmailService:
         body = f"Click here to reset your password: https://app.microinsight.io/reset-password?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
         self.mock_outbox.append(msg)
+        await self._record_email_for_tests(msg)
         print(f"[EMAIL OUTBOX] Password reset email dispatched to {to_email} (token: {token})", flush=True)
         logger.info(f"Password reset email dispatched to {to_email} (link: https://app.microinsight.io/reset-password?token={token})")
 
@@ -40,6 +61,7 @@ class EmailService:
         body = f"Click here to accept the invitation: https://app.microinsight.io/accept-invite?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
         self.mock_outbox.append(msg)
+        await self._record_email_for_tests(msg)
         print(f"[EMAIL OUTBOX] Invitation email dispatched to {to_email} (token: {token})", flush=True)
         logger.info(f"Invitation email dispatched to {to_email} (link: https://app.microinsight.io/accept-invite?token={token})")
 
@@ -86,6 +108,7 @@ class EmailService:
         )
         msg = EmailMessage(to_email=to_email, subject=subject, body=body)
         self.mock_outbox.append(msg)
+        await self._record_email_for_tests(msg)
         print(f"[EMAIL OUTBOX] Incident alert email dispatched to {to_email}: {subject}", flush=True)
         logger.info(f"Incident alert email dispatched to {to_email} ({subject})")
 

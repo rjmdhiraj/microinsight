@@ -337,10 +337,76 @@ async def test_incident_timeline_chronological_and_actors(async_client: AsyncCli
     timestamps = [datetime.fromisoformat(e["created_at"]) for e in events]
     assert timestamps == sorted(timestamps)
 
-    # Verify actor email attribution
+    # Verify actor email attribution and event descriptions
     assert events[1]["actor_email"] == email.lower().strip()
     assert events[1]["data"]["from_status"] == "open"
     assert events[1]["data"]["to_status"] == "acknowledged"
+    assert events[0]["data"]["description"] == "Incident opened by alert engine"
+    assert "description" in events[1]["data"]
+    assert "description" in events[2]["data"]
+
+
+@pytest.mark.asyncio
+async def test_incidents_api_severity_filtering(async_client: AsyncClient, pg_app_conn: asyncpg.Connection):
+    """
+    Validates GET /api/v1/incidents severity query parameter filtering:
+    - Filters by severity=critical returns only critical incidents.
+    - Filters by severity=minor returns only minor incidents.
+    - Filters by severity=major returns only major incidents.
+    - Omission of severity returns all tenant incidents.
+    """
+    email = f"sev_filter_{uuid.uuid4().hex[:6]}@example.com"
+    headers, org_id, _ = await register_and_login_tenant(async_client, email)
+
+    await pg_app_conn.execute("SELECT set_config('app.current_org_id', $1, false);", org_id)
+    now = datetime.now(timezone.utc)
+
+    # Insert incidents of differing severities
+    inc_crit = uuid.uuid4()
+    inc_maj = uuid.uuid4()
+    inc_min = uuid.uuid4()
+
+    await pg_app_conn.execute(
+        """
+        INSERT INTO incidents (id, org_id, title, status, severity, confidence_score, started_at)
+        VALUES 
+            ($1, $2, 'Critical DB Outage', 'open', 'critical', 0.95, $3),
+            ($4, $2, 'Major Cache Degradation', 'open', 'major', 0.80, $3),
+            ($5, $2, 'Minor Log Warning Spike', 'open', 'minor', 0.45, $3);
+        """,
+        inc_crit, uuid.UUID(org_id), now,
+        inc_maj,
+        inc_min
+    )
+
+    # 1. Filter severity=critical
+    res_crit = await async_client.get("/api/v1/incidents?severity=critical", headers=headers)
+    assert res_crit.status_code == 200
+    crit_items = res_crit.json()["incidents"]
+    assert len(crit_items) == 1
+    assert crit_items[0]["id"] == str(inc_crit)
+    assert crit_items[0]["severity"] == "critical"
+
+    # 2. Filter severity=major
+    res_maj = await async_client.get("/api/v1/incidents?severity=major", headers=headers)
+    assert res_maj.status_code == 200
+    maj_items = res_maj.json()["incidents"]
+    assert len(maj_items) == 1
+    assert maj_items[0]["id"] == str(inc_maj)
+    assert maj_items[0]["severity"] == "major"
+
+    # 3. Filter severity=minor
+    res_min = await async_client.get("/api/v1/incidents?severity=minor", headers=headers)
+    assert res_min.status_code == 200
+    min_items = res_min.json()["incidents"]
+    assert len(min_items) == 1
+    assert min_items[0]["id"] == str(inc_min)
+    assert min_items[0]["severity"] == "minor"
+
+    # 4. No severity filter -> returns all 3
+    res_all = await async_client.get("/api/v1/incidents", headers=headers)
+    assert res_all.status_code == 200
+    assert len(res_all.json()["incidents"]) >= 3
 
 
 @pytest.mark.asyncio

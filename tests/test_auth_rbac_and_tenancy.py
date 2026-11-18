@@ -665,3 +665,79 @@ async def test_overview_series_endpoint(async_client: AsyncClient):
     assert "p95_latency_ms" in point
     assert "availability" in point
     assert "active_incidents" in point
+
+
+@pytest.mark.asyncio
+async def test_multi_org_membership_ordering_and_active_org_selection(async_client: AsyncClient):
+    """
+    Validates multi-organization membership ordering and active organization selection:
+    1. Register user (Alice), creating initial Org 1 (Alice is Owner).
+    2. Create second organization Org 2, and add Alice as Member with a newer joined_at timestamp.
+    3. list_user_memberships(user_id) returns Org 2 first (ordered by joined_at DESC).
+    4. Logging in as Alice selects Org 2 as the active organization in the session.
+    5. When Org 2 is deactivated (is_active = false), list_user_memberships filters it out.
+    6. Logging in again selects Org 1 as the active organization.
+    """
+    email = f"multiorg_{uuid.uuid4().hex[:8]}@example.com"
+    pwd = "StrongP@ssw0rd123!"
+    await register_and_verify_user(async_client, email, password=pwd)
+
+    # First login -> active org is Org 1
+    _, _, login1 = await login_user(async_client, email, password=pwd)
+    org1_id = login1["org_id"]
+    assert login1["role"] == "Owner"
+
+    pool = await get_pg_pool()
+    async with pool.acquire() as conn:
+        user_row = await conn.fetchrow("SELECT id FROM users WHERE email = $1;", email.lower().strip())
+        user_id = user_row["id"]
+
+        # Create Org 2
+        org2_id = uuid.uuid4()
+        now = datetime.now(timezone.utc)
+        await conn.execute(
+            """
+            INSERT INTO organizations (id, name, slug, is_active, created_at, updated_at)
+            VALUES ($1, 'Second Org', $2, true, $3, $3);
+            """,
+            org2_id, f"second-org-{uuid.uuid4().hex[:6]}", now
+        )
+
+        # Set tenant context to Org 2 for inserting into organization_members
+        await conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org2_id))
+
+        # Add Alice to Org 2 with joined_at 1 minute later
+        await conn.execute(
+            """
+            INSERT INTO organization_members (id, org_id, user_id, role, joined_at)
+            VALUES (gen_random_uuid(), $1, $2, 'Member', $3);
+            """,
+            org2_id, user_id, now + timedelta(minutes=1)
+        )
+
+        # Verify list_user_memberships order: Org 2 first (joined_at DESC), then Org 1
+        memberships = await conn.fetch("SELECT org_id, role, org_name FROM list_user_memberships($1);", user_id)
+        assert len(memberships) == 2
+        assert memberships[0]["org_id"] == org2_id
+        assert memberships[0]["role"] == "Member"
+        assert memberships[1]["org_id"] == uuid.UUID(org1_id)
+        assert memberships[1]["role"] == "Owner"
+
+    # Login again -> active org is Org 2 (most recently joined)
+    _, _, login2 = await login_user(async_client, email, password=pwd)
+    assert login2["org_id"] == str(org2_id)
+    assert login2["role"] == "Member"
+
+    # Deactivate Org 2
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE organizations SET is_active = false WHERE id = $1;", org2_id)
+
+        # list_user_memberships filters out inactive orgs
+        memberships_after = await conn.fetch("SELECT org_id, role, org_name FROM list_user_memberships($1);", user_id)
+        assert len(memberships_after) == 1
+        assert memberships_after[0]["org_id"] == uuid.UUID(org1_id)
+
+    # Login again -> active org falls back to active Org 1
+    _, _, login3 = await login_user(async_client, email, password=pwd)
+    assert login3["org_id"] == str(org1_id)
+    assert login3["role"] == "Owner"

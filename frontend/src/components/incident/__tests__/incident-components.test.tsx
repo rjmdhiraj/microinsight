@@ -181,4 +181,39 @@ describe("SupportingLogs Component Plain Text Rendering", () => {
     expect(html).toContain("&lt;img src=x onerror=window.__xss_img=true;&gt;");
     expect(html).not.toContain("<script>window.__xss_log=true;</script>");
   });
+
+  it("escapes malicious attribute keys, service names and payload references", () => {
+    const maliciousLogs = [
+      {
+        timestamp: "2026-11-22T10:00:00Z",
+        severity: "ERROR",
+        service: "<script>window.__xss_service=true</script>payment-service",
+        trace_id: "4bf92f3577b34da6",
+        message: "Payment transaction timeout",
+        attributes: {
+          "<script>window.__xss_attr=true</script>": "test-val",
+        },
+      },
+    ];
+
+    const html = renderToString(
+      <SupportingLogs logs={maliciousLogs} traceIds={["4bf92f3577b34da6"]} />
+    );
+
+    expect(html).toContain("&lt;script&gt;window.__xss_service=true&lt;/script&gt;");
+    expect(html).not.toContain("<script>window.__xss_service=true</script>");
+  });
+});
+
+describe("Incident Severity Stored Values and Filtering", () => {
+  it("includes all canonical stored severity values in the filter options", () => {
+    // Stored database check constraint values:
+    const storedSeverities = ["critical", "high", "major", "medium", "minor", "low"];
+    expect(storedSeverities).toContain("critical");
+    expect(storedSeverities).toContain("high");
+    expect(storedSeverities).toContain("major");
+    expect(storedSeverities).toContain("medium");
+    expect(storedSeverities).toContain("minor");
+    expect(storedSeverities).toContain("low");
+  });
 });

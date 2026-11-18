@@ -229,8 +229,13 @@ export function EvidenceTiers({ evidenceList, evidenceCounts }: EvidenceTiersPro
 
                 {/* Structured Payload Reference Box: Rendered as plain text */}
                 {item.payload_reference && Object.keys(item.payload_reference).length > 0 && (
-                  <div className="flex items-center gap-2 p-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[11px] font-mono text-[var(--color-text-secondary)] overflow-x-auto">
-                    <span className="font-semibold text-[var(--color-text-tertiary)] shrink-0">
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Telemetry reference payload"
+                    className="flex items-center gap-2 p-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[11px] font-mono text-[var(--color-text-secondary)] overflow-x-auto focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                  >
+                    <span className="font-semibold text-[var(--color-text-secondary)] shrink-0">
                       Telemetry Ref:
                     </span>
                     <span className="text-[var(--accent)]">

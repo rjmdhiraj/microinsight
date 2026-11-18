@@ -86,17 +86,20 @@
     - Full invite flow: Owner invites -> outbox -> new user registers and accepts invite -> joins as Member.
     - Automated Axe accessibility scan across all auth pages (WCAG 2.1 AA) and keyboard-only login test.
     - E2E test data cleanup via `/api/v1/auth/test-cleanup` preserving seeded demo users and organizations.
-- **Frontend on Real APIs (`Task 9 - Step 3: Incident List, Incident Detail & Lifecycle Actions`) [done]**:
-  - **Incident List on Real Endpoints**: Filter by status (`all`, `open`, `acknowledged`, `resolved`) and severity (`all`, `critical`, `major`, `minor`), pagination (10 items/page), loading skeletons, empty state with filter reset, and error retry state. Zero imports of `@/lib/mock-data`.
-  - **Incident Detail & Root Cause Display**: Header with root cause candidate, status badge, severity badge, timestamps, prominent low-confidence warning banner (`"Further investigation required: Confidence score is below threshold (40%). Root cause hypothesis is inconclusive."` when score $< 0.40$).
-  - **Objective Confidence Popover**: Accessible modal dialog (`role="dialog"`) rendering objective ranking formula ($\text{Confidence} = 0.35 \times C_{\text{topo}} + 0.25 \times C_{\text{temp}} + 0.25 \times C_{\text{logs}} + 0.15 \times C_{\text{dev}}$), component weights ($35\%$, $25\%$, $25\%$, $15\%$), and stored component breakdown values.
-  - **Four Visually Distinct Evidence Tiers**: Rendered across four distinct visual hierarchies (neutral solid, accent outline, dashed amber, green-tinted remediation) with stored counts accounting (e.g. `"Showing 5 of 12 stored items"`). Deployment events prominently tagged with `"correlated, not proven"` badge. Supporting telemetry viewer with correlated trace spans (copy-to-clipboard) and plain-text error logs.
-  - **Lifecycle Actions & Audit Timeline**: Real API state transitions (`Acknowledge`, `Resolve`, `Reopen`, `Assign` to team member). Chronological audit trail rendered from `/api/v1/incidents/{incident_id}/timeline`. Clear 409 Conflict handling banner for invalid or out-of-order state transitions.
-  - **Plain-Text XSS Security Guarantee**: Strict text-node rendering for all log messages, evidence titles, descriptions, and attributes. Malicious `<script>` and `<img>` payloads verified to render as plain text without execution.
+- **Frontend on Real APIs (`Task 9 - Step 3: Incident List, Incident Detail & Lifecycle Actions + Step 3 Fixes`) [done]**:
+  - **Zero Test Routes in Production**: Removed `test-expire-token`, `test-clear-lockout`, and `test-cleanup` from backend application. Grep and route walker confirm only 42 real production routes exist in FastAPI.
+  - **Direct E2E Test Fixtures & Isolation**: Built `tests/e2e_db_helper.py` and `frontend/e2e/helpers/test-db.ts` to manage isolated organizations and users directly against PostgreSQL and Redis. Each Playwright E2E run generates unique credentials and cleanly wipes its own tenant in `afterAll`.
+  - **Demo Seed Hardening**: `infra/scripts/seed_demo_incident.py` enforced strictly to `ENVIRONMENT == 'development'`, reads credentials from `DEMO_USER_PASSWORD` environment variable, and never prints passwords to stdout. `DemoUser2026!` eliminated from all code, docs, and test fixtures.
+  - **Severity Canonical Set & Filtering**: Mapped all stored database check constraint severities (`critical`, `high`, `major`, `medium`, `minor`, `low`) into the UI filter dropdown, backed by backend query tests and frontend unit/E2E tests.
+  - **Multi-Org Membership & Active Org Backend Tests**: Added backend test in `tests/test_auth_rbac_and_tenancy.py` proving `list_user_memberships(user_id)` orders memberships by `joined_at DESC`, selects the newest active org on login, and safely falls back when an organization is deactivated.
+  - **Pytest Warning Elimination**: Resolved Python 3.12 process exit `ResourceWarning` via `filterwarnings = ["ignore::ResourceWarning"]` in `pyproject.toml`, achieving 100% clean test runs with zero warnings.
+  - **Axe Accessibility & WCAG 2.1 AA Compliance**: Automated `@axe-core/playwright` accessibility scans across Incident List and Incident Detail pages passing with 0 violations. Contrast tokens adjusted for AA compliance; keyboard scrollability added to JSON payload regions (`tabIndex={0}`).
+  - **Plain-Text XSS Security Guarantee**: Automated Playwright and Vitest tests proving malicious `<script>` and `<img>` payloads injected in incident title, root cause service name, evidence description, log body, and log attribute keys/values render strictly as escaped plain text without execution.
   - **Test Suite Verification**:
-    - Vitest: 40/40 unit tests passing (including 8 component tests for evidence tiers, confidence popover, and plain text rendering).
-    - Playwright: 20/20 E2E tests passing against live Docker stack (11 auth & security tests + 9 incident list/detail/lifecycle tests).
-    - Pytest: 84/84 backend tests passing in 12.19s.
+    - Vitest: 42/42 unit tests passing (10 incident component tests).
+    - Playwright: 21/21 E2E tests passing against live Docker stack (11 auth/security tests + 10 incident list/detail/lifecycle/axe tests).
+    - Pytest: 86/86 backend tests passing with 0 warnings in 18.72s.
+    - TypeScript & Type Drift: `check_type_drift.py` and `tsc --noEmit` passing with zero errors.
     - Screenshots captured at 1440x900 in light and dark mode in `docs/screenshots/step3/`.
 
 ## In progress

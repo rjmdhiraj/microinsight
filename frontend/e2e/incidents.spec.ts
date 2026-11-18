@@ -1,14 +1,20 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import * as path from "path";
+import { testDb } from "./helpers/test-db";
 
 const SCREENSHOT_DIR = path.resolve(__dirname, "../../docs/screenshots/step3");
 
-const DEMO_OWNER_EMAIL = "demo.user@example.com";
-const DEMO_MEMBER_EMAIL = "member.user@example.com";
-const DEMO_PASSWORD = "DemoUser2026!";
+const RUN_ID = Date.now().toString(36);
+const TEST_ORG_NAME = `E2E Incidents Org ${RUN_ID}`;
+const TEST_ORG_SLUG = `e2e-incidents-${RUN_ID}`;
+const TEST_OWNER_EMAIL = `owner.${RUN_ID}@example.com`;
+const TEST_OWNER_PWD = `SecureP@ssw0rd!${RUN_ID}`;
+const TEST_MEMBER_EMAIL = `member.${RUN_ID}@example.com`;
+const TEST_MEMBER_PWD = `SecureMemberP@ss!${RUN_ID}`;
 
 // Helper to log in
-async function loginAs(page: any, email: string, password: string = DEMO_PASSWORD) {
+async function loginAs(page: Page, email: string, password: string) {
   await page.goto("/login");
   await page.fill("#login-email", email);
   await page.fill("#login-password", password);
@@ -19,14 +25,22 @@ async function loginAs(page: any, email: string, password: string = DEMO_PASSWOR
 }
 
 test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
-  test.beforeAll(async ({ request }) => {
-    // Clear any residual rate limiting on demo users
-    await request.post("/api/v1/auth/test-clear-lockout", {
-      data: { email: DEMO_OWNER_EMAIL },
+  test.beforeAll(async () => {
+    // Seed isolated test organization, users, and incidents via direct DB helper
+    const result = testDb.seedTestOrg({
+      orgName: TEST_ORG_NAME,
+      orgSlug: TEST_ORG_SLUG,
+      ownerEmail: TEST_OWNER_EMAIL,
+      ownerPwd: TEST_OWNER_PWD,
+      memberEmail: TEST_MEMBER_EMAIL,
+      memberPwd: TEST_MEMBER_PWD,
     });
-    await request.post("/api/v1/auth/test-clear-lockout", {
-      data: { email: DEMO_MEMBER_EMAIL },
-    });
+    expect(result?.status).toBe("ok");
+  });
+
+  test.afterAll(async () => {
+    // Clean up isolated test organization and users
+    testDb.cleanupOrg(`%${RUN_ID}%`, `%${RUN_ID}%`);
   });
 
   test.beforeEach(async ({ page }) => {
@@ -35,7 +49,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   });
 
   test("1. Incident list renders real seeded incidents with filters and pagination", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     // Navigate to Incidents tab
     await page.click('button[data-nav="incidents"]');
@@ -49,6 +63,20 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
     // Verify low-confidence incident appears
     await expect(page.locator("text=Intermittent Cache Latency Fluctuations on order-service").first()).toBeVisible();
     await expect(page.locator("text=32%").first()).toBeVisible();
+
+    // Verify all canonical severities are present in the filter dropdown
+    const sevSelect = page.locator("#severity-filter");
+    await expect(sevSelect).toBeVisible();
+    const options = await sevSelect.locator("option").allTextContents();
+    expect(options).toEqual([
+      "All Severities",
+      "Critical",
+      "High",
+      "Major",
+      "Medium",
+      "Minor",
+      "Low",
+    ]);
 
     // Test Status filter tabs
     // Filter to "Open"
@@ -80,7 +108,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   });
 
   test("2. Incident detail displays 4-tier evidence, deployment correlation badge, and interactive confidence popover", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     // Navigate to Incidents tab
     await page.click('button[data-nav="incidents"]');
@@ -129,7 +157,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   });
 
   test("3. Low-confidence incident displays 'Further investigation required' banner", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     await page.click('button[data-nav="incidents"]');
 
@@ -146,7 +174,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   });
 
   test("4. Incident lifecycle actions update status in UI, database, and append timeline events", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     await page.click('button[data-nav="incidents"]');
     await page.click("text=Critical Latency Spike & Connection Pool Exhaustion on payment-service");
@@ -174,7 +202,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   });
 
   test("5. Assignee dropdown sets and unsets team member assignee with timeline audit", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     await page.click('button[data-nav="incidents"]');
     await page.click("text=Critical Latency Spike & Connection Pool Exhaustion on payment-service");
@@ -184,7 +212,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
 
     // Select member user from options
     const options = await assigneeSelect.locator("option").allTextContents();
-    const memberOption = options.find((opt) => opt.includes("member.user@example.com") || opt.includes("Alex SRE"));
+    const memberOption = options.find((opt) => opt.includes(TEST_MEMBER_EMAIL) || opt.includes("Test Member"));
     expect(memberOption).toBeDefined();
 
     await assigneeSelect.selectOption({ label: memberOption });
@@ -198,7 +226,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   });
 
   test("6. 409 Conflict handling displays friendly alert message", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     await page.click('button[data-nav="incidents"]');
     await page.click("text=Critical Latency Spike & Connection Pool Exhaustion on payment-service");
@@ -223,30 +251,45 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
     await expect(alert).toContainText("Cannot transition incident status");
   });
 
-  test("7. Plain-text guarantee: malicious script and img tags in evidence render strictly as plain text without execution", async ({ page }) => {
+  test("7. Plain-text guarantee & XSS tests: malicious scripts in title, service name, and log attribute key render as text without execution", async ({ page }) => {
     // Inject test hook to detect execution of scripts
     await page.addInitScript(() => {
-      (window as any).__xss_flag = false;
+      (window as any).__xss_executed = false;
     });
 
-    await loginAs(page, DEMO_OWNER_EMAIL);
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
-    // Intercept incident detail BEFORE navigating into the incident
+    // Intercept incident detail to inject XSS vectors in title, service name, and log attributes
     await page.route("**/api/v1/incidents/*", async (route) => {
       if (route.request().method() === "GET" && !route.request().url().includes("/timeline")) {
         const response = await route.fetch();
         const json = await response.json();
 
-        // Inject script payload into an evidence item
+        // 1. Inject XSS into incident title
+        json.title = "<script>window.__xss_executed = true;</script>XSS Title Payload";
+
+        // 2. Inject XSS into root cause service name
+        json.root_cause_service = "<img src=x onerror='window.__xss_executed = true;' />xss-service";
+
+        // 3. Inject XSS into evidence
         if (json.evidence && json.evidence.length > 0) {
-          json.evidence[0].title = "<script>window.__xss_flag = true;</script>XSS Test Title";
-          json.evidence[0].description = "<img src='invalid' onerror='window.__xss_flag = true;' />XSS Test Description";
+          json.evidence[0].title = "<script>window.__xss_executed = true;</script>Evidence Title XSS";
+          json.evidence[0].description = "<img src='invalid' onerror='window.__xss_executed = true;' />Evidence Desc XSS";
         }
 
-        // Inject script payload into a supporting log
-        if (json.supporting_logs && json.supporting_logs.length > 0) {
-          json.supporting_logs[0].body = "<script>window.__xss_flag = true;</script>Log XSS Body";
-        }
+        // 4. Inject XSS into supporting log body, service name, and attribute key/value
+        json.supporting_logs = [
+          {
+            timestamp: new Date().toISOString(),
+            severity: "ERROR",
+            service: "<b onmouseover='window.__xss_executed = true;'>xss-log-service</b>",
+            body: "<script>window.__xss_executed = true;</script>Log Body XSS",
+            trace_id: "0123456789abcdef0123456789abcdef",
+            attributes: {
+              "<script>window.__xss_executed = true;</script>evil_key": "<img src=x onerror='window.__xss_executed = true;' />evil_val",
+            },
+          },
+        ];
 
         await route.fulfill({ json });
       } else {
@@ -257,18 +300,19 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
     await page.click('button[data-nav="incidents"]');
     await page.click("text=Critical Latency Spike & Connection Pool Exhaustion on payment-service");
 
-    // Verify text renders literally as text content
-    await expect(page.locator("text=<script>window.__xss_flag = true;</script>XSS Test Title")).toBeVisible();
-    await expect(page.locator("text=Log XSS Body")).toBeVisible();
+    // Verify text renders literally as text content in the DOM
+    await expect(page.locator("h1:has-text('<script>window.__xss_executed = true;</script>XSS Title Payload')")).toBeVisible();
+    await expect(page.locator("text=<script>window.__xss_executed = true;</script>Log Body XSS")).toBeVisible();
+    await expect(page.locator("text=<script>window.__xss_executed = true;</script>evil_key")).toBeVisible();
 
     // Verify the script never executed
-    const xssFlag = await page.evaluate(() => (window as any).__xss_flag);
-    expect(xssFlag).toBe(false);
+    const xssExecuted = await page.evaluate(() => (window as any).__xss_executed);
+    expect(xssExecuted).toBe(false);
   });
 
   test("8. Member role permission boundary: can view and acknowledge, but cannot generate api keys", async ({ page }) => {
     // Log in as Member
-    await loginAs(page, DEMO_MEMBER_EMAIL);
+    await loginAs(page, TEST_MEMBER_EMAIL, TEST_MEMBER_PWD);
 
     // 1. Member can view incidents
     await page.click('button[data-nav="incidents"]');
@@ -299,8 +343,32 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
     expect(status).toBe(403);
   });
 
-  test("9. Capture 1440x900 screenshots in light and dark mode", async ({ page }) => {
-    await loginAs(page, DEMO_OWNER_EMAIL);
+  test("9. Axe accessibility compliance on incident list and incident detail (WCAG 2.1 AA)", async ({ page }) => {
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
+
+    // 1. Axe scan on Incident List page
+    await page.click('button[data-nav="incidents"]');
+    await expect(page.locator("h1:has-text('Incidents & Root Cause Analysis')")).toBeVisible();
+    await page.waitForTimeout(300);
+
+    const listAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(listAxe.violations, "Axe violations found on Incident List").toEqual([]);
+
+    // 2. Axe scan on Incident Detail page
+    await page.click("text=Critical Latency Spike & Connection Pool Exhaustion on payment-service");
+    await expect(page.locator("h1:has-text('Critical Latency Spike & Connection Pool Exhaustion on payment-service')")).toBeVisible();
+    await page.waitForTimeout(300);
+
+    const detailAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(detailAxe.violations, "Axe violations found on Incident Detail").toEqual([]);
+  });
+
+  test("10. Capture 1440x900 screenshots in light and dark mode", async ({ page }) => {
+    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
 
     // 1. Incidents List - Light Mode
     await page.click('button[data-nav="incidents"]');
