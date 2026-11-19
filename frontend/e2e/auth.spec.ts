@@ -36,14 +36,25 @@ function getAlert(page: Page) {
   return page.locator("[role='alert']:not(#__next-route-announcer__)");
 }
 
+const trackedEmails: string[] = [];
+
 test.describe("MicroInsight Authentication & Security E2E", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
   test.afterAll(async () => {
-    // Clean up test users and organizations created during test runs via direct DB helper
-    testDb.cleanupOrg("Acme%", "%@example.com");
+    // Clean up test users and organizations created during test runs strictly by exact ID
+    const userIds: string[] = [];
+    for (const email of trackedEmails) {
+      const uid = testDb.getUserId(email);
+      if (uid && !userIds.includes(uid)) {
+        userIds.push(uid);
+      }
+    }
+    if (userIds.length > 0) {
+      testDb.cleanupById(null, userIds);
+    }
   });
 
   test("1. Sign up -> Verify via mock outbox -> Log in -> Reach app shell -> Assert no sensitive storage -> Log out", async ({
@@ -53,6 +64,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const timestamp = Date.now();
     const ownerEmail = `owner.${timestamp}@example.com`;
     const ownerPassword = "SecureP@ssw0rd2026!";
+    trackedEmails.push(ownerEmail);
 
     // Navigate to /signup
     await page.goto("/signup");
@@ -169,6 +181,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const timestamp = Date.now();
     const testEmail = `registered.${timestamp}@example.com`;
     const testPassword = "ValidPassword123!";
+    trackedEmails.push(testEmail);
 
     // Register and verify user so account exists
     await request.post("/api/v1/auth/register", {
@@ -210,6 +223,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const targetEmail = `lockout.${timestamp}@example.com`;
     const secondEmail = `second.${timestamp}@example.com`;
     const validPassword = "SecureP@ssw0rd2026!";
+    trackedEmails.push(targetEmail, secondEmail);
 
     // Register and verify second user
     await request.post("/api/v1/auth/register", {
@@ -293,6 +307,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     // Follow-up Item (5): Reset-token tests for reuse and true expiry (setting expiry in DB)
     const timestamp = Date.now();
     const userEmail = `reset.test.${timestamp}@example.com`;
+    trackedEmails.push(userEmail);
     const initialPassword = "InitialPassword123!";
     const newPassword1 = "NewSecurePassword123!";
     const newPassword2 = "AnotherSecurePassword123!";
@@ -349,6 +364,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const timestamp = Date.now();
     const userEmail = `openredirect.${timestamp}@example.com`;
     const userPassword = "SecureP@ssw0rd2026!";
+    trackedEmails.push(userEmail);
 
     // Register and verify user
     await request.post("/api/v1/auth/register", {
@@ -386,6 +402,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const ownerPassword = "SecureP@ssw0rd2026!";
     const memberEmail = `orgmember.${timestamp}@example.com`;
     const memberPassword = "MemberP@ssw0rd2026!";
+    trackedEmails.push(ownerEmail, memberEmail);
 
     // 1. Create and verify Owner
     await request.post("/api/v1/auth/register", {
@@ -474,6 +491,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const ownerPassword = "SecureP@ssw0rd2026!";
     const colleagueEmail = `colleague.${timestamp}@example.com`;
     const colleaguePassword = "ColleagueP@ssw0rd2026!";
+    trackedEmails.push(ownerEmail, colleagueEmail);
 
     // 1. Owner registers and logs in
     await request.post("/api/v1/auth/register", {
@@ -538,6 +556,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     const timestamp = Date.now();
     const userEmail = `keyboard.${timestamp}@example.com`;
     const userPassword = "SecureP@ssw0rd2026!";
+    trackedEmails.push(userEmail);
 
     // Register and verify user
     await request.post("/api/v1/auth/register", {

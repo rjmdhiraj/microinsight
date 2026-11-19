@@ -62,11 +62,16 @@ async def get_current_session(
     Validates user session strictly from the httpOnly 'session_token' cookie:
     1. Reads cookie 'session_token' (no header shortcuts).
     2. Hashes token with SHA-256.
-    3. Checks Redis fast-path cache ('session:{token_hash}', 300s TTL).
-    4. On cache miss, queries PostgreSQL sessions table and verifies expiry.
-    5. Resolves user membership role for the session's active organization.
-    6. For mutating requests, validates double-submit CSRF token.
-    7. Returns AuthenticatedSession with user_id, org_id, role, and email.
+    3. Continuously verifies membership on EVERY request directly in PostgreSQL:
+       - Session must exist and not be expired (s.expires_at > now()).
+       - User must be active (u.is_active = true).
+       - Active org is strictly session.org_id (never guessed or newest-joined).
+       - User must be a current member of session.org_id in organization_members.
+       - Organization must be active (o.is_active = true).
+       Immediate revocation: if user is removed from organization_members or org is deactivated,
+       this query returns no rows and HTTP 401 is raised immediately.
+    4. For mutating requests, validates double-submit CSRF token.
+    5. Returns AuthenticatedSession with user_id, org_id, role, and email.
     """
     # Mutating requests require valid CSRF double-submit tokens
     validate_csrf_token(request)
@@ -78,37 +83,22 @@ async def get_current_session(
         )
 
     token_hash = hash_token(session_token)
-    redis = await get_redis_client()
-    cache_key = f"session:{token_hash}"
 
-    # 1. Check Redis fast path
-    cached = await redis.get(cache_key)
-    if cached:
-        try:
-            data = json.loads(cached)
-            return AuthenticatedSession(
-                session_id=str(data["session_id"]),
-                user_id=str(data["user_id"]),
-                org_id=str(data["org_id"]),
-                role=str(data["role"]),
-                email=str(data["email"]),
-            )
-        except Exception:
-            pass
-
-    # 2. Check PostgreSQL sessions table joined with users and organization_members
+    # Verify active session, user, and organization membership on every request
     pool = await get_pg_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT s.id AS session_id, s.user_id, s.org_id, u.email, u.is_active,
-                   COALESCE(om.role, 'Member') AS role, s.expires_at
+            SELECT s.id AS session_id, s.user_id, s.org_id, u.email,
+                   om.role, s.expires_at
             FROM sessions s
             JOIN users u ON s.user_id = u.id
-            LEFT JOIN list_user_memberships(s.user_id) om ON om.org_id = s.org_id
+            JOIN list_user_memberships(s.user_id) om ON om.org_id = s.org_id
+            JOIN organizations o ON o.id = s.org_id
             WHERE s.session_token_hash = $1
               AND s.expires_at > now()
-              AND u.is_active = true;
+              AND u.is_active = true
+              AND o.is_active = true;
             """,
             token_hash
         )
@@ -119,28 +109,13 @@ async def get_current_session(
             detail="Authentication required: invalid or expired session"
         )
 
-    session_data = AuthenticatedSession(
+    return AuthenticatedSession(
         session_id=str(row["session_id"]),
         user_id=str(row["user_id"]),
         org_id=str(row["org_id"]),
         role=str(row["role"]),
         email=str(row["email"]),
     )
-
-    # 3. Cache in Redis (300s TTL)
-    await redis.set(
-        cache_key,
-        json.dumps({
-            "session_id": session_data.session_id,
-            "user_id": session_data.user_id,
-            "org_id": session_data.org_id,
-            "role": session_data.role,
-            "email": session_data.email,
-        }),
-        ex=300
-    )
-
-    return session_data
 
 
 async def require_owner_session(

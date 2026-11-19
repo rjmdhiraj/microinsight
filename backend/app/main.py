@@ -370,9 +370,7 @@ async def list_incidents(
         elif r["status"] == "resolved":
             status_val = IncidentStatus.resolved
 
-        sev_val = IncidentSeverity.critical if r["severity"] in ("critical", "P1") else (
-            IncidentSeverity.major if r["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
-        )
+        sev_val = IncidentSeverity(r["severity"]) if r["severity"] in IncidentSeverity._value2member_map_ else IncidentSeverity.medium
 
         items.append(
             IncidentItem(
@@ -572,9 +570,7 @@ async def get_incident_detail(
     elif inc["status"] == "resolved":
         status_val = IncidentStatus.resolved
 
-    sev_val = IncidentSeverity.critical if inc["severity"] in ("critical", "P1") else (
-        IncidentSeverity.major if inc["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
-    )
+    sev_val = IncidentSeverity(inc["severity"]) if inc["severity"] in IncidentSeverity._value2member_map_ else IncidentSeverity.medium
 
     breakdown = {"c_score": conf}
     if inc["inferred_hypothesis"]:
@@ -762,9 +758,7 @@ async def update_incident_status(
 
         conf = float(inc["confidence_score"] or 0.0)
         conf_label = "High Confidence" if conf >= 0.65 else ("Moderate Confidence" if conf >= 0.40 else "Further investigation required")
-        sev_val = IncidentSeverity.critical if inc["severity"] in ("critical", "P1") else (
-            IncidentSeverity.major if inc["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
-        )
+        sev_val = IncidentSeverity(inc["severity"]) if inc["severity"] in IncidentSeverity._value2member_map_ else IncidentSeverity.medium
 
         return IncidentItem(
             id=str(inc["id"]),
@@ -943,9 +937,7 @@ async def assign_incident(
         conf = float(inc["confidence_score"] or 0.0)
         conf_label = "High Confidence" if conf >= 0.65 else ("Moderate Confidence" if conf >= 0.40 else "Further investigation required")
         status_val = IncidentStatus(inc["status"]) if inc["status"] in ("open", "acknowledged", "resolved") else IncidentStatus.open
-        sev_val = IncidentSeverity.critical if inc["severity"] in ("critical", "P1") else (
-            IncidentSeverity.major if inc["severity"] in ("high", "major", "P2") else IncidentSeverity.minor
-        )
+        sev_val = IncidentSeverity(inc["severity"]) if inc["severity"] in IncidentSeverity._value2member_map_ else IncidentSeverity.medium
 
         return IncidentItem(
             id=str(inc["id"]),

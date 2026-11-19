@@ -115,33 +115,59 @@ async def cmd_expire_token(email: str, token_type: str = "email_verify"):
     print(json.dumps({"status": "ok"}))
 
 
-async def cmd_cleanup_org(org_pattern: str, user_pattern: str):
+async def cmd_get_user_id(email: str):
     conn = await get_pg_conn()
-    async with conn.transaction():
-        # Clean up by org pattern and user pattern sequentially
-        delete_queries = [
-            ("DELETE FROM organization_members WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1);", [user_pattern]),
-            ("DELETE FROM tokens WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1);", [user_pattern]),
-            ("DELETE FROM invitations WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1) OR email LIKE $2;", [org_pattern, user_pattern]),
-            ("DELETE FROM api_keys WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM alert_dispatches WHERE incident_id IN (SELECT id FROM incidents WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1));", [org_pattern]),
-            ("DELETE FROM incident_events WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM incident_evidence WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM incident_anomalies WHERE incident_id IN (SELECT id FROM incidents WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1));", [org_pattern]),
-            ("DELETE FROM incidents WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM anomalies WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM deployments WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM alert_destinations WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM alert_policies WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM services WHERE org_id IN (SELECT id FROM organizations WHERE name LIKE $1 OR slug LIKE $1);", [org_pattern]),
-            ("DELETE FROM organizations WHERE name LIKE $1 OR slug LIKE $1;", [org_pattern]),
-            ("DELETE FROM users WHERE email LIKE $1;", [user_pattern]),
-        ]
-        for query, params in delete_queries:
-            await conn.execute(query, *params)
+    row = await conn.fetchrow("SELECT id FROM users WHERE email = $1;", email.lower().strip())
     await conn.close()
-    print(json.dumps({"status": "ok"}))
+    if row:
+        print(json.dumps({"status": "ok", "user_id": str(row["id"])}))
+    else:
+        print(json.dumps({"status": "not_found", "user_id": None}))
+
+
+async def cmd_cleanup_by_id(org_id: Optional[str] = None, user_ids: list = None):
+    conn = await get_pg_conn()
+    org_uuid = uuid.UUID(org_id) if org_id else None
+    user_uuids = [uuid.UUID(u) for u in user_ids] if user_ids else []
+
+    async with conn.transaction():
+        # If user_ids provided, discover all organizations owned/joined by these specific test users
+        all_org_uuids = set()
+        if org_uuid:
+            all_org_uuids.add(org_uuid)
+        if user_uuids:
+            rows = await conn.fetch("SELECT org_id FROM organization_members WHERE user_id = ANY($1::uuid[]);", user_uuids)
+            for r in rows:
+                all_org_uuids.add(r["org_id"])
+
+        org_list = list(all_org_uuids)
+
+        if org_list:
+            await conn.execute("DELETE FROM organization_members WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM invitations WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM api_keys WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM alert_dispatches WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM incident_events WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM incident_evidence WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM incident_anomalies WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM incidents WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM anomalies WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM deployments WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM alert_destinations WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM alert_policies WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM services WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM sessions WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM organizations WHERE id = ANY($1::uuid[]);", org_list)
+
+        if user_uuids:
+            await conn.execute("DELETE FROM organization_members WHERE user_id = ANY($1::uuid[]);", user_uuids)
+            await conn.execute("DELETE FROM sessions WHERE user_id = ANY($1::uuid[]);", user_uuids)
+            await conn.execute("DELETE FROM tokens WHERE user_id = ANY($1::uuid[]);", user_uuids)
+            await conn.execute("DELETE FROM invitations WHERE invited_by_user_id = ANY($1::uuid[]);", user_uuids)
+            await conn.execute("DELETE FROM users WHERE id = ANY($1::uuid[]);", user_uuids)
+
+    await conn.close()
+    print(json.dumps({"status": "ok", "deleted_orgs": [str(o) for o in org_list], "deleted_users": [str(u) for u in user_uuids]}))
 
 
 async def cmd_seed_test_org(org_name: str, org_slug: str, owner_email: str, owner_pwd: str, member_email: str, member_pwd: str):
@@ -305,7 +331,7 @@ async def cmd_seed_test_org(org_name: str, org_slug: str, owner_email: str, owne
             ) VALUES (
                 $1, $2, $3, $3,
                 'Intermittent Cache Latency Fluctuations on order-service',
-                'open', 'minor', 0.32,
+                'open', 'low', 0.32,
                 'Mild latency fluctuations observed on cache get operations.',
                 'Inconclusive hypothesis. Multiple leaf nodes exhibit similar variance.',
                 '["Monitor cache eviction metrics"]'::jsonb,
@@ -325,7 +351,7 @@ async def cmd_seed_test_org(org_name: str, org_slug: str, owner_email: str, owne
             ) VALUES (
                 $1, $2, $3, $3,
                 'Memory Leak & OOM Restart on order-service',
-                'resolved', 'major', 0.88,
+                'resolved', 'high', 0.88,
                 'Container memory exhaustion resulted in SIGKILL and pod restart.',
                 'Unbounded cache accumulation in order-service heap.',
                 $4, $5, $4, $5
@@ -357,6 +383,8 @@ async def cmd_seed_test_org(org_name: str, org_slug: str, owner_email: str, owne
     print(json.dumps({
         "status": "ok",
         "org_id": str(org_id),
+        "owner_id": str(owner_id),
+        "member_id": str(member_id),
         "primary_incident_id": str(inc_1_id),
         "low_conf_incident_id": str(inc_2_id),
         "resolved_incident_id": str(inc_3_id),
@@ -380,9 +408,12 @@ def main():
     p_expire.add_argument("email")
     p_expire.add_argument("--type", default="email_verify")
 
-    p_clean = subparsers.add_parser("cleanup-org")
-    p_clean.add_argument("org_pattern")
-    p_clean.add_argument("user_pattern")
+    p_clean_id = subparsers.add_parser("cleanup-by-id")
+    p_clean_id.add_argument("--org-id", default=None)
+    p_clean_id.add_argument("--user-ids", nargs="*", default=[])
+
+    p_uid = subparsers.add_parser("get-user-id")
+    p_uid.add_argument("email")
 
     p_seed = subparsers.add_parser("seed-test-org")
     p_seed.add_argument("org_name")
@@ -398,12 +429,14 @@ def main():
         asyncio.run(cmd_clear_outbox())
     elif args.cmd == "get-latest-email":
         asyncio.run(cmd_get_latest_email(args.email))
+    elif args.cmd == "get-user-id":
+        asyncio.run(cmd_get_user_id(args.email))
     elif args.cmd == "clear-lockout":
         asyncio.run(cmd_clear_lockout(args.email))
     elif args.cmd == "expire-token":
         asyncio.run(cmd_expire_token(args.email, args.type))
-    elif args.cmd == "cleanup-org":
-        asyncio.run(cmd_cleanup_org(args.org_pattern, args.user_pattern))
+    elif args.cmd == "cleanup-by-id":
+        asyncio.run(cmd_cleanup_by_id(args.org_id, args.user_ids))
     elif args.cmd == "seed-test-org":
         asyncio.run(cmd_seed_test_org(args.org_name, args.org_slug, args.owner_email, args.owner_pwd, args.member_email, args.member_pwd))
 

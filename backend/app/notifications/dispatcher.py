@@ -217,8 +217,8 @@ async def dispatch_incident_alerts(
         org_uuid
     )
 
-    sev_order = {"critical": 3, "high": 3, "major": 2, "medium": 2, "minor": 1, "low": 1}
-    inc_sev_level = sev_order.get(str(inc["severity"]).lower(), 2)
+    sev_order = {"critical": 3, "high": 2, "medium": 1, "low": 0}
+    inc_sev_level = sev_order.get(str(inc["severity"]).lower(), 1)
 
     results = []
 
@@ -285,7 +285,7 @@ async def check_and_dispatch_escalations(
     """
     now_utc = now or datetime.now(timezone.utc)
     results = []
-    sev_order = {"critical": 3, "high": 3, "major": 2, "medium": 2, "minor": 1, "low": 1}
+    sev_order = {"critical": 3, "high": 2, "medium": 1, "low": 0}
 
     # Discover active tenants via SECURITY DEFINER function to respect RLS
     org_rows = await conn.fetch("SELECT org_id FROM list_active_org_ids();")

@@ -61,3 +61,13 @@ class SessionItem(BaseModel):
 
 class SessionListResponse(BaseModel):
     sessions: List[SessionItem]
+
+
+class SwitchOrgRequest(BaseModel):
+    org_id: str = Field(..., description="Target organization UUID to switch active session to")
+
+
+class SwitchOrgResponse(BaseModel):
+    status: str = "ok"
+    org_id: str
+    role: str

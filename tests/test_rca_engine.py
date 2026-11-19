@@ -887,6 +887,43 @@ async def test_incident_status_check_constraint_enforced(pg_app_conn: asyncpg.Co
             )
 
 
+@pytest.mark.asyncio
+async def test_incident_severity_check_constraint_enforced(pg_app_conn: asyncpg.Connection):
+    """
+    Verifies that PostgreSQL CHECK constraint on incidents strictly permits only
+    ('critical', 'high', 'medium', 'low') and rejects deprecated/legacy values ('major', 'minor', 'P1', 'P2', 'P3', 'P4').
+    """
+    org_id = uuid.uuid4()
+    await pg_app_conn.execute(
+        "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, $2, $3, true);",
+        org_id, f"org_{uuid.uuid4().hex[:6]}", f"slug_{uuid.uuid4().hex[:6]}"
+    )
+    await pg_app_conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org_id))
+    now = datetime.now(timezone.utc)
+
+    # Valid standardized severities succeed
+    for valid_sev in ["critical", "high", "medium", "low"]:
+        inc_id = uuid.uuid4()
+        await pg_app_conn.execute(
+            """
+            INSERT INTO incidents (id, org_id, title, status, severity, started_at)
+            VALUES ($1, $2, $3, 'open', $4, $5);
+            """,
+            inc_id, org_id, f"Test {valid_sev}", valid_sev, now
+        )
+
+    # Invalid / legacy severities are strictly rejected by CHECK constraint
+    for invalid_sev in ["major", "minor", "P1", "P2", "P3", "P4", "sev1", "unknown"]:
+        with pytest.raises(asyncpg.exceptions.CheckViolationError):
+            await pg_app_conn.execute(
+                """
+                INSERT INTO incidents (id, org_id, title, status, severity, started_at)
+                VALUES ($1, $2, $3, 'open', $4, $5);
+                """,
+                uuid.uuid4(), org_id, f"Test {invalid_sev}", invalid_sev, now
+            )
+
+
 def test_rca_external_traffic_surge_capped():
     """
     Test: When top candidate manifests a request throughput surge and has no upstream

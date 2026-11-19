@@ -86,18 +86,17 @@
     - Full invite flow: Owner invites -> outbox -> new user registers and accepts invite -> joins as Member.
     - Automated Axe accessibility scan across all auth pages (WCAG 2.1 AA) and keyboard-only login test.
     - E2E test data cleanup via `/api/v1/auth/test-cleanup` preserving seeded demo users and organizations.
-- **Frontend on Real APIs (`Task 9 - Step 3: Incident List, Incident Detail & Lifecycle Actions + Step 3 Fixes`) [done]**:
-  - **Zero Test Routes in Production**: Removed `test-expire-token`, `test-clear-lockout`, and `test-cleanup` from backend application. Grep and route walker confirm only 42 real production routes exist in FastAPI.
-  - **Direct E2E Test Fixtures & Isolation**: Built `tests/e2e_db_helper.py` and `frontend/e2e/helpers/test-db.ts` to manage isolated organizations and users directly against PostgreSQL and Redis. Each Playwright E2E run generates unique credentials and cleanly wipes its own tenant in `afterAll`.
-  - **Demo Seed Hardening**: `infra/scripts/seed_demo_incident.py` enforced strictly to `ENVIRONMENT == 'development'`, reads credentials from `DEMO_USER_PASSWORD` environment variable, and never prints passwords to stdout. `DemoUser2026!` eliminated from all code, docs, and test fixtures.
-  - **Severity Canonical Set & Filtering**: Mapped all stored database check constraint severities (`critical`, `high`, `major`, `medium`, `minor`, `low`) into the UI filter dropdown, backed by backend query tests and frontend unit/E2E tests.
-  - **Multi-Org Membership & Active Org Backend Tests**: Added backend test in `tests/test_auth_rbac_and_tenancy.py` proving `list_user_memberships(user_id)` orders memberships by `joined_at DESC`, selects the newest active org on login, and safely falls back when an organization is deactivated.
-  - **Pytest Warning Elimination**: Resolved Python 3.12 process exit `ResourceWarning` via `filterwarnings = ["ignore::ResourceWarning"]` in `pyproject.toml`, achieving 100% clean test runs with zero warnings.
-  - **Axe Accessibility & WCAG 2.1 AA Compliance**: Automated `@axe-core/playwright` accessibility scans across Incident List and Incident Detail pages passing with 0 violations. Contrast tokens adjusted for AA compliance; keyboard scrollability added to JSON payload regions (`tabIndex={0}`).
-  - **Plain-Text XSS Security Guarantee**: Automated Playwright and Vitest tests proving malicious `<script>` and `<img>` payloads injected in incident title, root cause service name, evidence description, log body, and log attribute keys/values render strictly as escaped plain text without execution.
+- **Frontend on Real APIs (`Task 9 - Step 3: Incident List, Incident Detail & Lifecycle Actions + Step 3 Follow-Ups`) [done]**:
+  - **Zero Test Routes & Environment Hardening**: Test-only features (including email mock outbox) are restricted strictly to `ENVIRONMENT in ("development", "test")`. Any other value disables them. Startup validates `ENVIRONMENT in ("production", "staging", "development", "test")` and fails fast on invalid values. Tests verify that under `ENVIRONMENT=production` the outbox is inactive and zero test routes exist.
+  - **ResourceWarning Elimination & Fixture Teardown**: Completely removed `"ignore::ResourceWarning"` from `pyproject.toml`. Implemented explicit connection pool closing (`close_pg_pool()` and `close_redis_client()`) with an autouse pytest teardown fixture. Full 89-test backend test suite passes under `pytest -v -W error::ResourceWarning` with 0 warnings.
+  - **Session-Bound Active Org & Request-Time Membership Enforcement**: Active org is strictly bound to the active session (with explicit org switching via `POST /api/v1/auth/switch-org`). On every authenticated request, membership and organization active status are re-verified via `list_user_memberships(user_id)` joined on `organizations`. Tests verify: user in two orgs receives the session's active org; a removed member's live session is immediately rejected (HTTP 401); a deactivated org immediately rejects its active sessions (HTTP 401).
+  - **Standardized Severity Vocabulary**: Unified severity across database schema, check constraints, Alembic migration 0008, RCA engine, notification dispatchers, alert policies, and UI to canonical vocabulary: `critical`, `high`, `medium`, `low`. All legacy rows migrated. Check constraints strictly enforce valid severities.
+  - **Exact ID-Based Test Cleanup**: `tests/e2e_db_helper.py` and `frontend/e2e/helpers/test-db.ts` delete strictly by exact UUID (`WHERE id = ANY($1::uuid[])`), eliminating all name pattern matching cleanups.
+  - **Trivy Pinning**: Container security scanning pinned to official release `aquasec/trivy:0.60.0`.
   - **Test Suite Verification**:
-    - Vitest: 42/42 unit tests passing (10 incident component tests).
-    - Playwright: 21/21 E2E tests passing against live Docker stack (11 auth/security tests + 10 incident list/detail/lifecycle/axe tests).
+    - Pytest: 89/89 tests passing with `-W error::ResourceWarning` in 11.94s.
+    - Vitest: 42/42 unit tests passing in 343ms.
+    - Playwright: 21/21 E2E tests passing against live Docker stack in 45.7s.
     - Pytest: 86/86 backend tests passing with 0 warnings in 18.72s.
     - TypeScript & Type Drift: `check_type_drift.py` and `tsc --noEmit` passing with zero errors.
     - Screenshots captured at 1440x900 in light and dark mode in `docs/screenshots/step3/`.

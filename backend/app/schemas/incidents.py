@@ -6,8 +6,9 @@ from app.schemas.anomalies import AnomalyItem
 
 class IncidentSeverity(str, Enum):
     critical = "critical"
-    major = "major"
-    minor = "minor"
+    high = "high"
+    medium = "medium"
+    low = "low"
 
 
 class IncidentStatus(str, Enum):

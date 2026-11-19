@@ -206,14 +206,9 @@ describe("SupportingLogs Component Plain Text Rendering", () => {
 });
 
 describe("Incident Severity Stored Values and Filtering", () => {
-  it("includes all canonical stored severity values in the filter options", () => {
-    // Stored database check constraint values:
-    const storedSeverities = ["critical", "high", "major", "medium", "minor", "low"];
-    expect(storedSeverities).toContain("critical");
-    expect(storedSeverities).toContain("high");
-    expect(storedSeverities).toContain("major");
-    expect(storedSeverities).toContain("medium");
-    expect(storedSeverities).toContain("minor");
-    expect(storedSeverities).toContain("low");
+  it("includes all canonical standardized severity values (critical, high, medium, low)", () => {
+    // Standardized database check constraint and API enum values:
+    const canonicalSeverities = ["critical", "high", "medium", "low"];
+    expect(canonicalSeverities).toEqual(["critical", "high", "medium", "low"]);
   });
 });

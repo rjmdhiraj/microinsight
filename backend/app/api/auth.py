@@ -23,6 +23,8 @@ from app.schemas.auth import (
     UserMeResponse,
     SessionItem,
     SessionListResponse,
+    SwitchOrgRequest,
+    SwitchOrgResponse,
 )
 
 logger = logging.getLogger("microinsight.api.auth")
@@ -211,25 +213,40 @@ async def login(req: LoginRequest, request: Request, response: Response):
 
     user_id = user_row["id"]
 
-    # 3. Fetch active organization and role via SECURITY DEFINER function list_user_memberships
+    # 3. Fetch active organization: comes from user's active session, never "newest joined"
     async with pool.acquire() as conn:
-        membership = await conn.fetchrow(
+        # Check if user has an existing session org where they are still an active member
+        last_session_org = await conn.fetchrow(
             """
-            SELECT org_id, role
-            FROM list_user_memberships($1)
+            SELECT s.org_id, om.role
+            FROM sessions s
+            JOIN list_user_memberships(s.user_id) om ON om.org_id = s.org_id
+            WHERE s.user_id = $1
+            ORDER BY s.created_at DESC
             LIMIT 1;
             """,
             user_id
         )
 
-    if not membership:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User does not belong to any active organization"
-        )
-
-    org_id = membership["org_id"]
-    role = membership["role"]
+        if last_session_org:
+            org_id = last_session_org["org_id"]
+            role = last_session_org["role"]
+        else:
+            memberships = await conn.fetch(
+                """
+                SELECT org_id, role
+                FROM list_user_memberships($1);
+                """,
+                user_id
+            )
+            if not memberships:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User does not belong to any active organization"
+                )
+            primary_membership = memberships[-1]
+            org_id = primary_membership["org_id"]
+            role = primary_membership["role"]
 
     # 4. Clear rate limit counters on success
     pipe = redis.pipeline()
@@ -475,5 +492,51 @@ async def revoke_session(
         await conn.execute("DELETE FROM sessions WHERE id = $1;", row["id"])
 
     return {"status": "ok", "message": "Session revoked successfully"}
+
+
+@router.post("/switch-org", response_model=SwitchOrgResponse)
+async def switch_active_org(
+    req: SwitchOrgRequest,
+    session: AuthenticatedSession = Depends(get_current_session)
+):
+    """
+    Explicitly switches the active organization for the current session.
+    Enforces that user is an active member of the target org and org is active.
+    Updates sessions.org_id directly in PostgreSQL.
+    """
+    try:
+        target_org_uuid = uuid.UUID(req.org_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid org_id format"
+        )
+
+    pool = await get_pg_pool()
+    async with pool.acquire() as conn:
+        membership = await conn.fetchrow(
+            """
+            SELECT role
+            FROM list_user_memberships($1)
+            WHERE org_id = $2;
+            """,
+            uuid.UUID(session.user_id), target_org_uuid
+        )
+        if not membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User is not an active member of the target organization"
+            )
+
+        await conn.execute(
+            """
+            UPDATE sessions
+            SET org_id = $1
+            WHERE id = $2;
+            """,
+            target_org_uuid, uuid.UUID(session.session_id)
+        )
+
+    return SwitchOrgResponse(org_id=str(target_org_uuid), role=str(membership["role"]))
 
 

@@ -64,6 +64,28 @@ async def get_pg_pool() -> asyncpg.Pool:
     return _pg_pool
 
 
+async def close_pg_pool() -> None:
+    global _pg_pool, _pg_pool_loop
+    if _pg_pool is not None:
+        try:
+            await _pg_pool.close()
+        except Exception:
+            pass
+        _pg_pool = None
+        _pg_pool_loop = None
+
+
+async def close_redis_client() -> None:
+    global _redis_client, _redis_client_loop
+    if _redis_client is not None:
+        try:
+            await _redis_client.aclose()
+        except Exception:
+            pass
+        _redis_client = None
+        _redis_client_loop = None
+
+
 def hash_api_key(raw_key: str) -> str:
     """Computes standard hex-encoded SHA-256 hash of API key."""
     return hashlib.sha256(raw_key.strip().encode("utf-8")).hexdigest()

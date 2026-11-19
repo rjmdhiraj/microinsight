@@ -94,18 +94,12 @@ export function IncidentList({ onSelectIncident, selectedIncidentId }: IncidentL
   const getSeverityBadge = (severity: IncidentSeverity | string) => {
     switch (severity?.toLowerCase()) {
       case "critical":
-      case "p1":
         return "bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/25";
       case "high":
-      case "major":
-      case "p2":
         return "bg-amber-500/10 text-amber-800 dark:text-amber-400 border-amber-500/25";
       case "medium":
-      case "p3":
         return "bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-500/25";
       case "low":
-      case "minor":
-      case "p4":
       default:
         return "bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/25";
     }
@@ -223,9 +217,7 @@ export function IncidentList({ onSelectIncident, selectedIncidentId }: IncidentL
             <option value="all">All Severities</option>
             <option value="critical">Critical</option>
             <option value="high">High</option>
-            <option value="major">Major</option>
             <option value="medium">Medium</option>
-            <option value="minor">Minor</option>
             <option value="low">Low</option>
           </select>
         </div>

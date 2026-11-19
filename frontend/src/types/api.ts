@@ -13,7 +13,7 @@ export type EvidenceSource = "metric" | "log" | "trace" | "graph";
 
 export type EvidenceType = "observed_fact" | "correlated_evidence" | "inferred_hypothesis" | "suggested_remediation";
 
-export type IncidentSeverity = "critical" | "major" | "minor";
+export type IncidentSeverity = "critical" | "high" | "medium" | "low";
 
 export type IncidentStatus = "open" | "acknowledged" | "resolved";
 
@@ -380,7 +380,7 @@ export interface PolicyCreateRequest {
   name: string;
   /** UUID of target alert destination */
   destination_id: string;
-  /** Threshold severity: critical, major, minor, high, medium, low */
+  /** Threshold severity: critical, high, medium, low */
   severity_threshold?: string;
   /** Deduplication cooldown window in minutes */
   cooldown_minutes?: number;
@@ -497,6 +497,17 @@ export interface SessionItem {
 
 export interface SessionListResponse {
   sessions: SessionItem[];
+}
+
+export interface SwitchOrgRequest {
+  /** Target organization UUID to switch active session to */
+  org_id: string;
+}
+
+export interface SwitchOrgResponse {
+  status?: string;
+  org_id: string;
+  role: string;
 }
 
 export interface TopologyEdge {

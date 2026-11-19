@@ -35,8 +35,18 @@ export const testDb = {
     return runHelper(`expire-token "${email}" --type "${tokenType}"`);
   },
 
-  cleanupOrg(orgPattern: string, userPattern: string) {
-    return runHelper(`cleanup-org "${orgPattern}" "${userPattern}"`);
+  cleanupById(orgId?: string | null, userIds: string[] = []) {
+    const orgArg = orgId ? `--org-id "${orgId}"` : "";
+    const userArgs = userIds.length > 0 ? `--user-ids ${userIds.map((u) => `"${u}"`).join(" ")}` : "";
+    return runHelper(`cleanup-by-id ${orgArg} ${userArgs}`.trim());
+  },
+
+  getUserId(email: string): string | null {
+    const res = runHelper(`get-user-id "${email}"`);
+    if (res?.status === "ok" && res.user_id) {
+      return res.user_id;
+    }
+    return null;
   },
 
   seedTestOrg(options: {

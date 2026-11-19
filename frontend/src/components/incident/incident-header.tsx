@@ -46,35 +46,29 @@ export function IncidentHeader({
   const getSeverityBadge = (severity: IncidentSeverity | string) => {
     switch (severity.toLowerCase()) {
       case "critical":
-      case "p1":
         return {
           bg: "bg-rose-500/10 border-rose-500/20 text-rose-800 dark:text-rose-400",
           dot: "bg-rose-500",
           label: "Critical Severity",
         };
       case "high":
-      case "major":
-      case "p2":
         return {
           bg: "bg-amber-500/10 border-amber-500/20 text-amber-800 dark:text-amber-400",
           dot: "bg-amber-500",
-          label: "Major Severity",
+          label: "High Severity",
         };
       case "medium":
-      case "p3":
         return {
           bg: "bg-sky-500/10 border-sky-500/20 text-sky-700 dark:text-sky-400",
           dot: "bg-sky-500",
           label: "Medium Severity",
         };
       case "low":
-      case "minor":
-      case "p4":
       default:
         return {
           bg: "bg-blue-500/10 border-blue-500/20 text-blue-700 dark:text-blue-400",
           dot: "bg-blue-500",
-          label: `${severity.charAt(0).toUpperCase() + severity.slice(1)} Severity`,
+          label: "Low Severity",
         };
     }
   };

@@ -168,7 +168,7 @@ async def test_incident_state_machine_invalid_transitions(async_client: AsyncCli
     await pg_app_conn.execute(
         """
         INSERT INTO incidents (id, org_id, title, status, severity, started_at)
-        VALUES ($1, $2, 'Auth Outage', 'open', 'major', $3);
+        VALUES ($1, $2, 'Auth Outage', 'open', 'high', $3);
         """,
         inc_id, uuid.UUID(org_id), now
     )
@@ -229,7 +229,7 @@ async def test_incident_assignee_validation_and_events(async_client: AsyncClient
     await pg_app_conn.execute(
         """
         INSERT INTO incidents (id, org_id, title, status, severity, started_at)
-        VALUES ($1, $2, 'Database Replica Lag', 'open', 'major', $3);
+        VALUES ($1, $2, 'Database Replica Lag', 'open', 'high', $3);
         """,
         inc_id, uuid.UUID(org_a_id), now
     )
@@ -350,9 +350,11 @@ async def test_incident_timeline_chronological_and_actors(async_client: AsyncCli
 async def test_incidents_api_severity_filtering(async_client: AsyncClient, pg_app_conn: asyncpg.Connection):
     """
     Validates GET /api/v1/incidents severity query parameter filtering:
+    - Standardized severities: critical, high, medium, low.
     - Filters by severity=critical returns only critical incidents.
-    - Filters by severity=minor returns only minor incidents.
-    - Filters by severity=major returns only major incidents.
+    - Filters by severity=high returns only high incidents.
+    - Filters by severity=medium returns only medium incidents.
+    - Filters by severity=low returns only low incidents.
     - Omission of severity returns all tenant incidents.
     """
     email = f"sev_filter_{uuid.uuid4().hex[:6]}@example.com"
@@ -361,22 +363,25 @@ async def test_incidents_api_severity_filtering(async_client: AsyncClient, pg_ap
     await pg_app_conn.execute("SELECT set_config('app.current_org_id', $1, false);", org_id)
     now = datetime.now(timezone.utc)
 
-    # Insert incidents of differing severities
+    # Insert incidents of differing standardized severities
     inc_crit = uuid.uuid4()
-    inc_maj = uuid.uuid4()
-    inc_min = uuid.uuid4()
+    inc_high = uuid.uuid4()
+    inc_med = uuid.uuid4()
+    inc_low = uuid.uuid4()
 
     await pg_app_conn.execute(
         """
         INSERT INTO incidents (id, org_id, title, status, severity, confidence_score, started_at)
         VALUES 
             ($1, $2, 'Critical DB Outage', 'open', 'critical', 0.95, $3),
-            ($4, $2, 'Major Cache Degradation', 'open', 'major', 0.80, $3),
-            ($5, $2, 'Minor Log Warning Spike', 'open', 'minor', 0.45, $3);
+            ($4, $2, 'High Cache Degradation', 'open', 'high', 0.80, $3),
+            ($5, $2, 'Medium Latency Anomaly', 'open', 'medium', 0.60, $3),
+            ($6, $2, 'Low Log Warning Spike', 'open', 'low', 0.45, $3);
         """,
         inc_crit, uuid.UUID(org_id), now,
-        inc_maj,
-        inc_min
+        inc_high,
+        inc_med,
+        inc_low
     )
 
     # 1. Filter severity=critical
@@ -387,26 +392,34 @@ async def test_incidents_api_severity_filtering(async_client: AsyncClient, pg_ap
     assert crit_items[0]["id"] == str(inc_crit)
     assert crit_items[0]["severity"] == "critical"
 
-    # 2. Filter severity=major
-    res_maj = await async_client.get("/api/v1/incidents?severity=major", headers=headers)
-    assert res_maj.status_code == 200
-    maj_items = res_maj.json()["incidents"]
-    assert len(maj_items) == 1
-    assert maj_items[0]["id"] == str(inc_maj)
-    assert maj_items[0]["severity"] == "major"
+    # 2. Filter severity=high
+    res_high = await async_client.get("/api/v1/incidents?severity=high", headers=headers)
+    assert res_high.status_code == 200
+    high_items = res_high.json()["incidents"]
+    assert len(high_items) == 1
+    assert high_items[0]["id"] == str(inc_high)
+    assert high_items[0]["severity"] == "high"
 
-    # 3. Filter severity=minor
-    res_min = await async_client.get("/api/v1/incidents?severity=minor", headers=headers)
-    assert res_min.status_code == 200
-    min_items = res_min.json()["incidents"]
-    assert len(min_items) == 1
-    assert min_items[0]["id"] == str(inc_min)
-    assert min_items[0]["severity"] == "minor"
+    # 3. Filter severity=medium
+    res_med = await async_client.get("/api/v1/incidents?severity=medium", headers=headers)
+    assert res_med.status_code == 200
+    med_items = res_med.json()["incidents"]
+    assert len(med_items) == 1
+    assert med_items[0]["id"] == str(inc_med)
+    assert med_items[0]["severity"] == "medium"
 
-    # 4. No severity filter -> returns all 3
+    # 4. Filter severity=low
+    res_low = await async_client.get("/api/v1/incidents?severity=low", headers=headers)
+    assert res_low.status_code == 200
+    low_items = res_low.json()["incidents"]
+    assert len(low_items) == 1
+    assert low_items[0]["id"] == str(inc_low)
+    assert low_items[0]["severity"] == "low"
+
+    # 5. No severity filter -> returns all 4
     res_all = await async_client.get("/api/v1/incidents", headers=headers)
     assert res_all.status_code == 200
-    assert len(res_all.json()["incidents"]) >= 3
+    assert len(res_all.json()["incidents"]) >= 4
 
 
 @pytest.mark.asyncio
@@ -673,7 +686,7 @@ async def test_auto_resolve_hysteresis_and_events(async_client: AsyncClient, pg_
     await pg_app_conn.execute(
         """
         INSERT INTO incidents (id, org_id, service_id, root_service_id, title, status, severity, started_at, updated_at)
-        VALUES ($1, $2, $3, $3, 'Old Cleared Incident', 'open', 'major', $4, $4);
+        VALUES ($1, $2, $3, $3, 'Old Cleared Incident', 'open', 'high', $4, $4);
         """,
         inc_1_id, org_uuid, svc_id, now - timedelta(minutes=30)
     )

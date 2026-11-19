@@ -52,6 +52,15 @@ def require_docker():
         pytest.fail(f"Docker is absent or daemon is not running: {e}")
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def cleanup_pools_and_clients():
+    """Ensure all global connection pools and clients are cleanly closed between tests."""
+    yield
+    from app.ingest.auth import close_pg_pool, close_redis_client
+    await close_pg_pool()
+    await close_redis_client()
+
+
 @pytest_asyncio.fixture
 async def async_client():
     transport = ASGITransport(app=app)

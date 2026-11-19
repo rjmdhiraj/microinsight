@@ -24,10 +24,12 @@ async function loginAs(page: Page, email: string, password: string) {
   await expect(page.locator("text=MicroInsight").first()).toBeVisible();
 }
 
+let seedResult: any;
+
 test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
   test.beforeAll(async () => {
     // Seed isolated test organization, users, and incidents via direct DB helper
-    const result = testDb.seedTestOrg({
+    seedResult = testDb.seedTestOrg({
       orgName: TEST_ORG_NAME,
       orgSlug: TEST_ORG_SLUG,
       ownerEmail: TEST_OWNER_EMAIL,
@@ -35,12 +37,15 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
       memberEmail: TEST_MEMBER_EMAIL,
       memberPwd: TEST_MEMBER_PWD,
     });
-    expect(result?.status).toBe("ok");
+    expect(seedResult?.status).toBe("ok");
   });
 
   test.afterAll(async () => {
-    // Clean up isolated test organization and users
-    testDb.cleanupOrg(`%${RUN_ID}%`, `%${RUN_ID}%`);
+    // Clean up isolated test organization and users strictly by exact ID
+    if (seedResult?.org_id) {
+      const userIds = [seedResult.owner_id, seedResult.member_id].filter(Boolean);
+      testDb.cleanupById(seedResult.org_id, userIds);
+    }
   });
 
   test.beforeEach(async ({ page }) => {
@@ -72,9 +77,7 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
       "All Severities",
       "Critical",
       "High",
-      "Major",
       "Medium",
-      "Minor",
       "Low",
     ]);
 

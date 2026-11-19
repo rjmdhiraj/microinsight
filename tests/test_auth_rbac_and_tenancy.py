@@ -672,18 +672,18 @@ async def test_multi_org_membership_ordering_and_active_org_selection(async_clie
     """
     Validates multi-organization membership ordering and active organization selection:
     1. Register user (Alice), creating initial Org 1 (Alice is Owner).
-    2. Create second organization Org 2, and add Alice as Member with a newer joined_at timestamp.
-    3. list_user_memberships(user_id) returns Org 2 first (ordered by joined_at DESC).
-    4. Logging in as Alice selects Org 2 as the active organization in the session.
-    5. When Org 2 is deactivated (is_active = false), list_user_memberships filters it out.
-    6. Logging in again selects Org 1 as the active organization.
+    2. Create second organization Org 2, and add Alice as Member.
+    3. User in two orgs retains the session's active org across requests (never newest joined).
+    4. Explicitly switch session to Org 2 via /switch-org.
+    5. A removed member's live session is rejected immediately with 401.
+    6. A deactivated org immediately rejects live sessions with 401.
     """
     email = f"multiorg_{uuid.uuid4().hex[:8]}@example.com"
     pwd = "StrongP@ssw0rd123!"
     await register_and_verify_user(async_client, email, password=pwd)
 
     # First login -> active org is Org 1
-    _, _, login1 = await login_user(async_client, email, password=pwd)
+    cookies1, headers1, login1 = await login_user(async_client, email, password=pwd)
     org1_id = login1["org_id"]
     assert login1["role"] == "Owner"
 
@@ -706,38 +706,61 @@ async def test_multi_org_membership_ordering_and_active_org_selection(async_clie
         # Set tenant context to Org 2 for inserting into organization_members
         await conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org2_id))
 
-        # Add Alice to Org 2 with joined_at 1 minute later
+        # Add Alice to Org 2 with joined_at 5 minutes later
         await conn.execute(
             """
             INSERT INTO organization_members (id, org_id, user_id, role, joined_at)
             VALUES (gen_random_uuid(), $1, $2, 'Member', $3);
             """,
-            org2_id, user_id, now + timedelta(minutes=1)
+            org2_id, user_id, now + timedelta(minutes=5)
         )
 
-        # Verify list_user_memberships order: Org 2 first (joined_at DESC), then Org 1
-        memberships = await conn.fetch("SELECT org_id, role, org_name FROM list_user_memberships($1);", user_id)
-        assert len(memberships) == 2
-        assert memberships[0]["org_id"] == org2_id
-        assert memberships[0]["role"] == "Member"
-        assert memberships[1]["org_id"] == uuid.UUID(org1_id)
-        assert memberships[1]["role"] == "Owner"
+    # Request with existing session 1 -> MUST stay on Org 1 (never switched to newest joined Org 2)
+    me_res1 = await async_client.get("/api/v1/auth/me", headers=headers1)
+    assert me_res1.status_code == 200
+    assert me_res1.json()["org_id"] == org1_id
 
-    # Login again -> active org is Org 2 (most recently joined)
-    _, _, login2 = await login_user(async_client, email, password=pwd)
-    assert login2["org_id"] == str(org2_id)
-    assert login2["role"] == "Member"
+    # Explicitly switch session 1 to Org 2 via /api/v1/auth/switch-org
+    switch_res = await async_client.post(
+        "/api/v1/auth/switch-org",
+        json={"org_id": str(org2_id)},
+        headers=headers1
+    )
+    assert switch_res.status_code == 200
+    assert switch_res.json()["org_id"] == str(org2_id)
+    assert switch_res.json()["role"] == "Member"
 
-    # Deactivate Org 2
+    # Subsequent request on session 1 now reflects Org 2
+    me_res2 = await async_client.get("/api/v1/auth/me", headers=headers1)
+    assert me_res2.status_code == 200
+    assert me_res2.json()["org_id"] == str(org2_id)
+    assert me_res2.json()["role"] == "Member"
+
+    # Removed member's live session is rejected immediately with 401
     async with pool.acquire() as conn:
-        await conn.execute("UPDATE organizations SET is_active = false WHERE id = $1;", org2_id)
+        await conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org2_id))
+        await conn.execute(
+            "DELETE FROM organization_members WHERE org_id = $1 AND user_id = $2;",
+            org2_id, user_id
+        )
 
-        # list_user_memberships filters out inactive orgs
-        memberships_after = await conn.fetch("SELECT org_id, role, org_name FROM list_user_memberships($1);", user_id)
-        assert len(memberships_after) == 1
-        assert memberships_after[0]["org_id"] == uuid.UUID(org1_id)
+    # The very next request with session 1 (which was on Org 2) MUST return 401
+    me_res_removed = await async_client.get("/api/v1/auth/me", headers=headers1)
+    assert me_res_removed.status_code == 401
 
-    # Login again -> active org falls back to active Org 1
-    _, _, login3 = await login_user(async_client, email, password=pwd)
-    assert login3["org_id"] == str(org1_id)
-    assert login3["role"] == "Owner"
+    # Deactivated org immediately rejects its active sessions
+    cookies_fresh, headers_fresh, login_fresh = await login_user(async_client, email, password=pwd)
+    assert login_fresh["org_id"] == org1_id
+
+    # Verify session is currently active on Org 1
+    me_fresh_res = await async_client.get("/api/v1/auth/me", headers=headers_fresh)
+    assert me_fresh_res.status_code == 200
+    assert me_fresh_res.json()["org_id"] == org1_id
+
+    # Deactivate Org 1 in DB
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE organizations SET is_active = false WHERE id = $1;", uuid.UUID(org1_id))
+
+    # The very next request on headers_fresh MUST return 401 immediately
+    me_deactivated_res = await async_client.get("/api/v1/auth/me", headers=headers_fresh)
+    assert me_deactivated_res.status_code == 401

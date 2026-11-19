@@ -1,10 +1,23 @@
 from typing import Optional
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ALLOWED_ENVIRONMENTS = ("production", "staging", "development", "test")
 
 
 class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "info"
+
+    @field_validator("ENVIRONMENT")
+    @classmethod
+    def validate_environment(cls, v: str) -> str:
+        norm = v.strip().lower()
+        if norm not in ALLOWED_ENVIRONMENTS:
+            raise ValueError(
+                f"Invalid ENVIRONMENT '{v}'. Allowed environments are: {', '.join(ALLOWED_ENVIRONMENTS)}"
+            )
+        return norm
 
     BACKEND_HOST: str = "0.0.0.0"
     BACKEND_PORT: int = 8000
