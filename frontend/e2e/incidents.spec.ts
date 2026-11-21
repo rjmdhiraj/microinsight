@@ -369,40 +369,4 @@ test.describe("Task 9 Step 3: Incidents on Real APIs", () => {
       .analyze();
     expect(detailAxe.violations, "Axe violations found on Incident Detail").toEqual([]);
   });
-
-  test("10. Capture 1440x900 screenshots in light and dark mode", async ({ page }) => {
-    await loginAs(page, TEST_OWNER_EMAIL, TEST_OWNER_PWD);
-
-    // 1. Incidents List - Light Mode
-    await page.click('button[data-nav="incidents"]');
-    await expect(page.locator("h1:has-text('Incidents & Root Cause Analysis')")).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "incidents-list-light.png"), fullPage: false });
-
-    // 2. Incidents List - Dark Mode
-    await page.click('button[aria-label="Toggle light/dark color theme"]');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "incidents-list-dark.png"), fullPage: false });
-
-    // 3. Incident Detail - Dark Mode
-    await page.click("text=Critical Latency Spike & Connection Pool Exhaustion on payment-service");
-    await expect(page.locator("h1:has-text('Critical Latency Spike & Connection Pool Exhaustion on payment-service')")).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "incident-detail-dark.png"), fullPage: false });
-
-    // 4. Incident Detail - Light Mode
-    await page.click('button[aria-label="Toggle light/dark color theme"]');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "incident-detail-light.png"), fullPage: false });
-
-    // 5. Confidence Popover - Light Mode
-    await page.click('button:has-text("94%")');
-    await expect(page.locator("h2:has-text('Confidence Score Calculation')")).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "confidence-popover-light.png"), fullPage: false });
-    await page.click('button:has-text("Done")');
-
-    // 6. Low Confidence Incident ("Further investigation required") - Light Mode
-    await page.click('button:has-text("Back to Incidents")');
-    await page.click("text=Intermittent Cache Latency Fluctuations on order-service");
-    await expect(page.locator("text=Further investigation required: Confidence score is below threshold (40%).")).toBeVisible();
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, "incident-low-conf-light.png"), fullPage: false });
-  });
 });

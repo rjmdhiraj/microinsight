@@ -253,10 +253,10 @@ export const api = {
 
   // System Overview Telemetry
   overview: {
-    getSeries: (duration: string = "1h") =>
+    getSeries: (timeRange: string = "1h", stepSeconds?: number) =>
       apiRequest<OverviewSeriesResponse>("/overview/series", {
         method: "GET",
-        params: { duration },
+        params: { time_range: timeRange, step_seconds: stepSeconds },
       }),
   },
 };

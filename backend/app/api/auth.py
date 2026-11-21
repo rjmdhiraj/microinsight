@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Request, Response, HTTPException, status, Depends, Cookie
 import redis.asyncio as aioredis
 
-from app.config import settings
+from app.config import settings, is_deployed_environment
 from app.core.security import hash_password, verify_password, generate_token, hash_token
 from app.core.auth import get_current_session, AuthenticatedSession
 from app.ingest.auth import get_pg_pool, get_redis_client
@@ -497,12 +497,13 @@ async def revoke_session(
 @router.post("/switch-org", response_model=SwitchOrgResponse)
 async def switch_active_org(
     req: SwitchOrgRequest,
+    response: Response,
     session: AuthenticatedSession = Depends(get_current_session)
 ):
     """
     Explicitly switches the active organization for the current session.
     Enforces that user is an active member of the target org and org is active.
-    Updates sessions.org_id directly in PostgreSQL.
+    Rotates the session token on switch to prevent session fixation across privilege boundaries.
     """
     try:
         target_org_uuid = uuid.UUID(req.org_id)
@@ -513,6 +514,8 @@ async def switch_active_org(
         )
 
     pool = await get_pg_pool()
+    redis = await get_redis_client()
+
     async with pool.acquire() as conn:
         membership = await conn.fetchrow(
             """
@@ -528,14 +531,63 @@ async def switch_active_org(
                 detail="User is not an active member of the target organization"
             )
 
+        # Rotate session token: generate fresh raw token and hash
+        new_session_token = generate_token(32)
+        new_token_hash = hash_token(new_session_token)
+
+        # Invalidate old session in Redis
+        old_hash = await conn.fetchval(
+            "SELECT session_token_hash FROM sessions WHERE id = $1;",
+            uuid.UUID(session.session_id)
+        )
+        if old_hash:
+            await redis.delete(f"session:{old_hash}")
+
+        # Update session record in PostgreSQL
         await conn.execute(
             """
             UPDATE sessions
-            SET org_id = $1
-            WHERE id = $2;
+            SET org_id = $1, session_token_hash = $2, last_activity_at = now()
+            WHERE id = $3;
             """,
-            target_org_uuid, uuid.UUID(session.session_id)
+            target_org_uuid, new_token_hash, uuid.UUID(session.session_id)
         )
+
+        # Cache rotated session in Redis (300s TTL)
+        await redis.set(
+            f"session:{new_token_hash}",
+            json.dumps({
+                "session_id": session.session_id,
+                "user_id": session.user_id,
+                "org_id": str(target_org_uuid),
+                "role": str(membership["role"]),
+                "email": session.email,
+            }),
+            ex=300
+        )
+
+    # Issue rotated session cookie
+    response.set_cookie(
+        key="session_token",
+        value=new_session_token,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
+
+    # Issue rotated CSRF cookie
+    new_csrf_token = generate_token(32)
+    response.set_cookie(
+        key="csrf_token",
+        value=new_csrf_token,
+        httponly=False,
+        secure=True,
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
 
     return SwitchOrgResponse(org_id=str(target_org_uuid), role=str(membership["role"]))
 

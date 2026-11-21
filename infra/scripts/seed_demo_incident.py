@@ -18,10 +18,24 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR / "backend"))
 sys.path.insert(0, str(ROOT_DIR / "ai-engine"))
 
+import socket
 import asyncpg
 import clickhouse_connect
 from app.config import settings
 from app.core.security import hash_password
+
+
+def resolve_host(host: str) -> str:
+    try:
+        socket.gethostbyname(host)
+        return host
+    except socket.gaierror:
+        return "127.0.0.1"
+
+
+settings.POSTGRES_HOST = resolve_host(settings.POSTGRES_HOST)
+settings.CLICKHOUSE_HOST = resolve_host(settings.CLICKHOUSE_HOST)
+settings.REDIS_HOST = resolve_host(settings.REDIS_HOST)
 
 
 async def seed():
@@ -328,7 +342,7 @@ async def seed():
             inferred_hypothesis, recommendations, started_at, root_service_id, created_at, updated_at
         ) VALUES (
             $1, $2, 'Intermittent Cache Latency Fluctuations on order-service',
-            'open', 'minor', $3,
+            'open', 'low', $3,
             'Inconclusive telemetry deviation across distributed cache nodes; weak correlation.',
             'Ambiguous multi-service latency jitter; root cause inconclusive (<40% threshold).',
             $4,
@@ -349,7 +363,7 @@ async def seed():
             inferred_hypothesis, recommendations, started_at, root_service_id, assigned_user_id, created_at, updated_at
         ) VALUES (
             $1, $2, 'Transient 504 Gateway Timeouts during Traffic Spike',
-            'acknowledged', 'major', 0.76,
+            'acknowledged', 'high', 0.76,
             'api-gateway experienced upstream socket timeout from order-service.',
             'Upstream caller load surge exceeded thread pool limit.',
             '{"confidence_breakdown": {"c_graph": 0.80, "c_temporal": 0.75, "c_log": 0.70, "c_metric": 0.80}}',

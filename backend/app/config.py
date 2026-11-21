@@ -3,6 +3,12 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALLOWED_ENVIRONMENTS = ("production", "staging", "development", "test")
+DEPLOYED_ENVIRONMENTS = ("production", "staging")
+
+
+def is_deployed_environment() -> bool:
+    """Returns True if running in a deployed environment (production or staging)."""
+    return settings.ENVIRONMENT in DEPLOYED_ENVIRONMENTS
 
 
 class Settings(BaseSettings):

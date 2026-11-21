@@ -35,10 +35,19 @@ export const testDb = {
     return runHelper(`expire-token "${email}" --type "${tokenType}"`);
   },
 
-  cleanupById(orgId?: string | null, userIds: string[] = []) {
+  cleanupById(orgId?: string | null, userIds: string[] = [], orgIds: string[] = []) {
     const orgArg = orgId ? `--org-id "${orgId}"` : "";
+    const orgsArgs = orgIds.length > 0 ? `--org-ids ${orgIds.map((o) => `"${o}"`).join(" ")}` : "";
     const userArgs = userIds.length > 0 ? `--user-ids ${userIds.map((u) => `"${u}"`).join(" ")}` : "";
-    return runHelper(`cleanup-by-id ${orgArg} ${userArgs}`.trim());
+    return runHelper(`cleanup-by-id ${orgArg} ${orgsArgs} ${userArgs}`.trim());
+  },
+
+  getBaselineCounts(): { users_count: number; orgs_count: number } {
+    const res = runHelper("baseline-counts");
+    return {
+      users_count: res.users_count ?? 0,
+      orgs_count: res.orgs_count ?? 0,
+    };
   },
 
   getUserId(email: string): string | null {

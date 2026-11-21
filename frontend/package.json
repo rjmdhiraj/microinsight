@@ -10,7 +10,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "screenshots": "CAPTURE_SCREENSHOTS=true playwright test e2e/capture-screenshots.spec.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.0",

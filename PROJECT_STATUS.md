@@ -88,18 +88,39 @@
     - E2E test data cleanup via `/api/v1/auth/test-cleanup` preserving seeded demo users and organizations.
 - **Frontend on Real APIs (`Task 9 - Step 3: Incident List, Incident Detail & Lifecycle Actions + Step 3 Follow-Ups`) [done]**:
   - **Zero Test Routes & Environment Hardening**: Test-only features (including email mock outbox) are restricted strictly to `ENVIRONMENT in ("development", "test")`. Any other value disables them. Startup validates `ENVIRONMENT in ("production", "staging", "development", "test")` and fails fast on invalid values. Tests verify that under `ENVIRONMENT=production` the outbox is inactive and zero test routes exist.
-  - **ResourceWarning Elimination & Fixture Teardown**: Completely removed `"ignore::ResourceWarning"` from `pyproject.toml`. Implemented explicit connection pool closing (`close_pg_pool()` and `close_redis_client()`) with an autouse pytest teardown fixture. Full 89-test backend test suite passes under `pytest -v -W error::ResourceWarning` with 0 warnings.
+  - **ResourceWarning Elimination & Fixture Teardown**: Completely removed `"ignore::ResourceWarning"` from `pyproject.toml`. Implemented explicit connection pool closing (`close_pg_pool()` and `close_redis_client()`) with an autouse pytest teardown fixture. Full 92-test backend test suite passes under `pytest -v -W error::ResourceWarning` with 0 warnings.
   - **Session-Bound Active Org & Request-Time Membership Enforcement**: Active org is strictly bound to the active session (with explicit org switching via `POST /api/v1/auth/switch-org`). On every authenticated request, membership and organization active status are re-verified via `list_user_memberships(user_id)` joined on `organizations`. Tests verify: user in two orgs receives the session's active org; a removed member's live session is immediately rejected (HTTP 401); a deactivated org immediately rejects its active sessions (HTTP 401).
   - **Standardized Severity Vocabulary**: Unified severity across database schema, check constraints, Alembic migration 0008, RCA engine, notification dispatchers, alert policies, and UI to canonical vocabulary: `critical`, `high`, `medium`, `low`. All legacy rows migrated. Check constraints strictly enforce valid severities.
   - **Exact ID-Based Test Cleanup**: `tests/e2e_db_helper.py` and `frontend/e2e/helpers/test-db.ts` delete strictly by exact UUID (`WHERE id = ANY($1::uuid[])`), eliminating all name pattern matching cleanups.
   - **Trivy Pinning**: Container security scanning pinned to official release `aquasec/trivy:0.60.0`.
   - **Test Suite Verification**:
-    - Pytest: 89/89 tests passing with `-W error::ResourceWarning` in 11.94s.
-    - Vitest: 42/42 unit tests passing in 343ms.
-    - Playwright: 21/21 E2E tests passing against live Docker stack in 45.7s.
-    - Pytest: 86/86 backend tests passing with 0 warnings in 18.72s.
+    - Pytest: 92/92 tests passing with `-W error::ResourceWarning` in 15.53s.
+    - Vitest: 42/42 unit tests passing in 536ms.
+    - Playwright: 24/24 E2E tests passing against live Docker stack in 48.1s.
     - TypeScript & Type Drift: `check_type_drift.py` and `tsc --noEmit` passing with zero errors.
     - Screenshots captured at 1440x900 in light and dark mode in `docs/screenshots/step3/`.
+- **Frontend on Real APIs (`Task 9 - Step 4: Topology and Overview on Real Endpoints + Carry-Over Hardening`) [done]**:
+  - **Step 3 Carry-Over Hardening**:
+    - *Pytest Reporting Consistency*: All 92 backend tests output with full file paths (`file_path::test_name`). Verified `pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returns 0 lines.
+    - *Exact ID Cleanup & Baseline Preservation*: `cmd_cleanup_by_id` deletes only explicitly passed test organizations and removes test users' memberships from other orgs, covering all 20 schema tables including `anomaly_settings` and `incident_assignments`. Automated E2E assertion proves user and org counts return exactly to baseline.
+    - *Secure Org Switching*: `POST /api/v1/auth/switch-org` enforces CSRF validation, validates target org membership via `list_user_memberships`, rotates session token and CSRF token (purges old Redis session, invalidates old token), and issues rotated cookies.
+    - *Deployed Environment Helper & Seed Key Startup Gate*: `is_deployed_environment()` helper treats both `production` and `staging` as deployed environments. Added `is_seed` column to `api_keys` (Alembic migration 0009) with `count_seeded_api_keys()` `SECURITY DEFINER` check. Application lifespan refuses to start in deployed environments if any seeded key exists.
+    - *Screenshot Decoupling*: Isolated screenshot capture into `pnpm run screenshots` (`CAPTURE_SCREENSHOTS=true`), separating screenshot artifacts from the deterministic test pass/fail count.
+  - **Service Dependency Topology (`GET /services/topology`)**:
+    - Built interactive SVG DAG canvas rendering 30+ microservices across 4 tiers (Ingress, Core Orchestration, Leaf/Business, Inferred Dependencies).
+    - Directed edges render runtime throughput RPS, error rate, p95 latency, and animated anomaly styling with arrow markers.
+    - Interactive zoom/pan controls, unhealthy node filter toggle, incident path highlighting with root-cause badge, and "Inferred" badges for uninstrumented databases/caches/externals. Empty or `unknown_service` spans automatically map to the "unattributed" node.
+    - Click-to-inspect side drawer displaying service metrics (throughput, error rate, p95, health), inferred dependency explanation, and upstream callers.
+  - **System Overview Dashboard (`GET /overview/series`)**:
+    - Dynamic hero health statement computed in real time from monitored service health and open incidents ("System Operational" vs "System Degraded").
+    - Golden Signal summary cards: Availability, Throughput (req/s), Error Rate (%), p95 Latency (ms), and Active Services, exactly matching real backend metrics.
+    - Recharts historical area and line series with `1h`, `6h`, `24h`, and `7d` time range selectors (bounded to discrete 1-minute rollups without raw span scans for ranges over an hour).
+    - Real active incidents list with root cause attribution and confidence badges.
+    - Zero mock-data imports in production pages; removed "Sample data" banner on live telemetry views; accessible empty state for organizations with no telemetry, with link to onboarding.
+  - **Accessibility & Quality**:
+    - Automated Axe accessibility scan achieves 100% WCAG 2.1 AA compliance with 0 violations across Overview and Topology.
+    - High-contrast color palette, accessible SVG interactive buttons, and WCAG 2.5.3 compliant accessible naming.
+    - 1440x900 screenshots in light and dark mode saved in `docs/screenshots/step4/`.
 
 ## In progress
 - (none - ready for Task 9 / Frontend Pages)

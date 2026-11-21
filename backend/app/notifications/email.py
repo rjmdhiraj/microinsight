@@ -2,7 +2,7 @@ import json
 import logging
 from dataclasses import dataclass
 from typing import List, Optional
-from app.config import settings
+from app.config import settings, is_deployed_environment
 from app.ingest.auth import get_redis_client
 
 logger = logging.getLogger("microinsight.notifications.email")
@@ -23,7 +23,7 @@ class EmailService:
         self.mock_outbox: List[EmailMessage] = []
 
     async def _record_email_for_tests(self, msg: EmailMessage) -> None:
-        if settings.ENVIRONMENT in ("development", "test"):
+        if not is_deployed_environment():
             self.mock_outbox.append(msg)
             try:
                 redis = await get_redis_client()
@@ -44,7 +44,7 @@ class EmailService:
         body = f"Click here to verify your account: https://app.microinsight.io/verify?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
         await self._record_email_for_tests(msg)
-        if settings.ENVIRONMENT in ("development", "test"):
+        if not is_deployed_environment():
             print(f"[EMAIL OUTBOX] Verification email dispatched to {to_email} (token: {token})", flush=True)
         logger.info(f"Verification email dispatched to {to_email} (link: https://app.microinsight.io/verify?token={token})")
 
@@ -53,7 +53,7 @@ class EmailService:
         body = f"Click here to reset your password: https://app.microinsight.io/reset-password?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
         await self._record_email_for_tests(msg)
-        if settings.ENVIRONMENT in ("development", "test"):
+        if not is_deployed_environment():
             print(f"[EMAIL OUTBOX] Password reset email dispatched to {to_email} (token: {token})", flush=True)
         logger.info(f"Password reset email dispatched to {to_email} (link: https://app.microinsight.io/reset-password?token={token})")
 
@@ -62,7 +62,7 @@ class EmailService:
         body = f"Click here to accept the invitation: https://app.microinsight.io/accept-invite?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
         await self._record_email_for_tests(msg)
-        if settings.ENVIRONMENT in ("development", "test"):
+        if not is_deployed_environment():
             print(f"[EMAIL OUTBOX] Invitation email dispatched to {to_email} (token: {token})", flush=True)
         logger.info(f"Invitation email dispatched to {to_email} (link: https://app.microinsight.io/accept-invite?token={token})")
 
@@ -109,7 +109,7 @@ class EmailService:
         )
         msg = EmailMessage(to_email=to_email, subject=subject, body=body)
         await self._record_email_for_tests(msg)
-        if settings.ENVIRONMENT in ("development", "test"):
+        if not is_deployed_environment():
             print(f"[EMAIL OUTBOX] Incident alert email dispatched to {to_email}: {subject}", flush=True)
         logger.info(f"Incident alert email dispatched to {to_email} ({subject})")
 

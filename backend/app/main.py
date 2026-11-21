@@ -10,7 +10,8 @@ import asyncpg
 import clickhouse_connect
 import redis.asyncio as aioredis
 
-from app.config import settings
+from app.config import settings, is_deployed_environment
+from app.ingest.auth import get_pg_pool
 from app.ingest.buffer import ingest_buffer
 from app.api.ingest import router as ingest_router
 from app.api.auth import router as auth_router
@@ -54,6 +55,17 @@ from app.schemas.incidents import (
 async def lifespan(app: FastAPI):
     # Startup: verify encryption configuration and start background flush loop
     verify_encryption_key_at_startup()
+
+    # Refuse to start in deployed environments if any seeded API keys exist
+    if is_deployed_environment():
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            seed_count = await conn.fetchval("SELECT count_seeded_api_keys();")
+            if seed_count and seed_count > 0:
+                raise RuntimeError(
+                    f"Refusing to start in deployed environment ('{settings.ENVIRONMENT}') with {seed_count} seeded API key(s) in database."
+                )
+
     ingest_buffer.start()
     yield
     # Shutdown: flush remaining items

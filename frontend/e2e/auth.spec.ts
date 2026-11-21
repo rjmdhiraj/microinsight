@@ -124,7 +124,6 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
 
     // Reach App Shell (Dashboard)
     await page.waitForURL("**/", { timeout: 10000 });
-    await expect(page.getByText("System Degraded")).toBeVisible();
     await expect(page.getByRole("banner").getByText("Overview")).toBeVisible();
 
     // Follow-up Item (4): Assert localStorage and sessionStorage hold no email, token, or session value
@@ -389,7 +388,7 @@ test.describe("MicroInsight Authentication & Security E2E", () => {
     await page.waitForURL("**/", { timeout: 10000 });
     expect(page.url()).not.toContain("evil.com");
     expect(new URL(page.url()).pathname).toBe("/");
-    await expect(page.getByText("System Degraded")).toBeVisible();
+    await expect(page.getByRole("banner").getByText("Overview")).toBeVisible();
   });
 
   test("7. Member UI hides Owner-only controls, and backend returns 403 on direct request", async ({

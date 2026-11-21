@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional, Tuple
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.exceptions import InvalidTag
 
-from app.config import settings
+from app.config import settings, is_deployed_environment
 
 logger = logging.getLogger("microinsight.core.encryption")
 
@@ -83,7 +83,7 @@ def get_key_registry() -> Tuple[str, Dict[str, bytes]]:
 
     # 3. Development / Test fallback
     if not keys:
-        if settings.ENVIRONMENT == "production":
+        if is_deployed_environment():
             raise RuntimeError("ALERT_ENCRYPTION_KEY is required and must be 32 bytes in production")
         keys[primary_kid] = FALLBACK_DEV_KEY
 
@@ -94,12 +94,12 @@ def get_key_registry() -> Tuple[str, Dict[str, bytes]]:
 
 
 def verify_encryption_key_at_startup() -> None:
-    """Invoked during application startup. Fails fast in production if key is missing or invalid."""
-    if settings.ENVIRONMENT == "production":
+    """Invoked during application startup. Fails fast in deployed environments if key is missing or invalid."""
+    if is_deployed_environment():
         primary_kid, keys = get_key_registry()
         if not keys or primary_kid not in keys:
-            raise RuntimeError("ALERT_ENCRYPTION_KEY is missing or invalid in production environment")
-        logger.info(f"Alert encryption initialized with primary key ID '{primary_kid}' in production.")
+            raise RuntimeError("ALERT_ENCRYPTION_KEY is missing or invalid in deployed environment")
+        logger.info(f"Alert encryption initialized with primary key ID '{primary_kid}' in {settings.ENVIRONMENT}.")
     else:
         primary_kid, keys = get_key_registry()
         logger.debug(f"Alert encryption initialized with key ID '{primary_kid}'.")

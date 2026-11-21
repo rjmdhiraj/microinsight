@@ -125,49 +125,68 @@ async def cmd_get_user_id(email: str):
         print(json.dumps({"status": "not_found", "user_id": None}))
 
 
-async def cmd_cleanup_by_id(org_id: Optional[str] = None, user_ids: list = None):
+async def cmd_cleanup_by_id(org_id: Optional[str] = None, org_ids: Optional[list] = None, user_ids: Optional[list] = None):
     conn = await get_pg_conn()
-    org_uuid = uuid.UUID(org_id) if org_id else None
+    all_org_uuids = set()
+    if org_id:
+        all_org_uuids.add(uuid.UUID(org_id))
+    if org_ids:
+        for o in org_ids:
+            all_org_uuids.add(uuid.UUID(o))
     user_uuids = [uuid.UUID(u) for u in user_ids] if user_ids else []
 
     async with conn.transaction():
-        # If user_ids provided, discover all organizations owned/joined by these specific test users
-        all_org_uuids = set()
-        if org_uuid:
-            all_org_uuids.add(org_uuid)
-        if user_uuids:
-            rows = await conn.fetch("SELECT org_id FROM organization_members WHERE user_id = ANY($1::uuid[]);", user_uuids)
-            for r in rows:
-                all_org_uuids.add(r["org_id"])
-
+        # ONLY delete explicitly passed test organizations - NEVER discover other orgs
         org_list = list(all_org_uuids)
 
         if org_list:
-            await conn.execute("DELETE FROM organization_members WHERE org_id = ANY($1::uuid[]);", org_list)
-            await conn.execute("DELETE FROM invitations WHERE org_id = ANY($1::uuid[]);", org_list)
-            await conn.execute("DELETE FROM api_keys WHERE org_id = ANY($1::uuid[]);", org_list)
-            await conn.execute("DELETE FROM alert_dispatches WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM incident_events WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM incident_evidence WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM incident_assignments WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM incident_anomalies WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM incidents WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM anomalies WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM anomaly_settings WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM deployments WHERE org_id = ANY($1::uuid[]);", org_list)
-            await conn.execute("DELETE FROM alert_destinations WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM alert_dispatches WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM alert_policies WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM alert_destinations WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM api_keys WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM invitations WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM services WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM sessions WHERE org_id = ANY($1::uuid[]);", org_list)
+            await conn.execute("DELETE FROM organization_members WHERE org_id = ANY($1::uuid[]);", org_list)
             await conn.execute("DELETE FROM organizations WHERE id = ANY($1::uuid[]);", org_list)
 
+        # For test users: remove their memberships from any other org, then delete user records
         if user_uuids:
             await conn.execute("DELETE FROM organization_members WHERE user_id = ANY($1::uuid[]);", user_uuids)
+            await conn.execute(
+                "DELETE FROM incident_assignments WHERE assigned_to_user_id = ANY($1::uuid[]) OR assigned_by_user_id = ANY($1::uuid[]);",
+                user_uuids
+            )
             await conn.execute("DELETE FROM sessions WHERE user_id = ANY($1::uuid[]);", user_uuids)
             await conn.execute("DELETE FROM tokens WHERE user_id = ANY($1::uuid[]);", user_uuids)
-            await conn.execute("DELETE FROM invitations WHERE invited_by_user_id = ANY($1::uuid[]);", user_uuids)
+            await conn.execute(
+                """
+                DELETE FROM invitations
+                WHERE invited_by_user_id = ANY($1::uuid[])
+                   OR email IN (SELECT email FROM users WHERE id = ANY($1::uuid[]));
+                """,
+                user_uuids,
+            )
             await conn.execute("DELETE FROM users WHERE id = ANY($1::uuid[]);", user_uuids)
 
     await conn.close()
     print(json.dumps({"status": "ok", "deleted_orgs": [str(o) for o in org_list], "deleted_users": [str(u) for u in user_uuids]}))
+
+
+async def cmd_get_baseline_counts():
+    conn = await get_pg_conn()
+    users_count = await conn.fetchval("SELECT count(*) FROM users;")
+    orgs_count = await conn.fetchval("SELECT count(*) FROM organizations;")
+    await conn.close()
+    print(json.dumps({"status": "ok", "users_count": users_count, "orgs_count": orgs_count}))
 
 
 async def cmd_seed_test_org(org_name: str, org_slug: str, owner_email: str, owner_pwd: str, member_email: str, member_pwd: str):
@@ -410,7 +429,10 @@ def main():
 
     p_clean_id = subparsers.add_parser("cleanup-by-id")
     p_clean_id.add_argument("--org-id", default=None)
+    p_clean_id.add_argument("--org-ids", nargs="*", default=[])
     p_clean_id.add_argument("--user-ids", nargs="*", default=[])
+
+    subparsers.add_parser("baseline-counts")
 
     p_uid = subparsers.add_parser("get-user-id")
     p_uid.add_argument("email")
@@ -427,6 +449,8 @@ def main():
 
     if args.cmd == "clear-outbox":
         asyncio.run(cmd_clear_outbox())
+    elif args.cmd == "baseline-counts":
+        asyncio.run(cmd_get_baseline_counts())
     elif args.cmd == "get-latest-email":
         asyncio.run(cmd_get_latest_email(args.email))
     elif args.cmd == "get-user-id":
@@ -436,7 +460,7 @@ def main():
     elif args.cmd == "expire-token":
         asyncio.run(cmd_expire_token(args.email, args.type))
     elif args.cmd == "cleanup-by-id":
-        asyncio.run(cmd_cleanup_by_id(args.org_id, args.user_ids))
+        asyncio.run(cmd_cleanup_by_id(args.org_id, args.org_ids, args.user_ids))
     elif args.cmd == "seed-test-org":
         asyncio.run(cmd_seed_test_org(args.org_name, args.org_slug, args.owner_email, args.owner_pwd, args.member_email, args.member_pwd))
 

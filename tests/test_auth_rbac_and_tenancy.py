@@ -730,11 +730,27 @@ async def test_multi_org_membership_ordering_and_active_org_selection(async_clie
     assert switch_res.json()["org_id"] == str(org2_id)
     assert switch_res.json()["role"] == "Member"
 
-    # Subsequent request on session 1 now reflects Org 2
-    me_res2 = await async_client.get("/api/v1/auth/me", headers=headers1)
+    # Extract rotated cookies
+    rotated_session = switch_res.cookies.get("session_token")
+    rotated_csrf = switch_res.cookies.get("csrf_token")
+    assert rotated_session is not None
+    assert rotated_session != cookies1["session_token"]
+    assert rotated_csrf is not None
+
+    headers_rotated = {
+        "Cookie": f"session_token={rotated_session}; csrf_token={rotated_csrf}",
+        "x-csrf-token": rotated_csrf,
+    }
+
+    # Subsequent request on rotated session now reflects Org 2
+    me_res2 = await async_client.get("/api/v1/auth/me", headers=headers_rotated)
     assert me_res2.status_code == 200
     assert me_res2.json()["org_id"] == str(org2_id)
     assert me_res2.json()["role"] == "Member"
+
+    # Old session token is now invalid / rejected with 401
+    old_res = await async_client.get("/api/v1/auth/me", headers=headers1)
+    assert old_res.status_code == 401
 
     # Removed member's live session is rejected immediately with 401
     async with pool.acquire() as conn:
@@ -744,8 +760,8 @@ async def test_multi_org_membership_ordering_and_active_org_selection(async_clie
             org2_id, user_id
         )
 
-    # The very next request with session 1 (which was on Org 2) MUST return 401
-    me_res_removed = await async_client.get("/api/v1/auth/me", headers=headers1)
+    # The very next request with rotated session (which was on Org 2) MUST return 401
+    me_res_removed = await async_client.get("/api/v1/auth/me", headers=headers_rotated)
     assert me_res_removed.status_code == 401
 
     # Deactivated org immediately rejects its active sessions
@@ -764,3 +780,104 @@ async def test_multi_org_membership_ordering_and_active_org_selection(async_clie
     # The very next request on headers_fresh MUST return 401 immediately
     me_deactivated_res = await async_client.get("/api/v1/auth/me", headers=headers_fresh)
     assert me_deactivated_res.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_switch_org_csrf_target_membership_and_session_rotation(async_client: AsyncClient):
+    """
+    Validates switch-org security invariants:
+    1. CSRF token is strictly required on POST /api/v1/auth/switch-org (missing or mismatch yields 403).
+    2. Target org must be an active membership of the user (switching to an unassociated org yields 403).
+    3. Session token rotates on switch (old token rejected, new token accepted).
+    """
+    email = f"switch_sec_{uuid.uuid4().hex[:8]}@example.com"
+    pwd = "SecureSwitch123!"
+    await register_and_verify_user(async_client, email, password=pwd)
+    cookies, headers, login_data = await login_user(async_client, email, password=pwd)
+    org1_id = login_data["org_id"]
+
+    # Create Org 2 and add user as Member
+    pool = await get_pg_pool()
+    async with pool.acquire() as conn:
+        user_row = await conn.fetchrow("SELECT id FROM users WHERE email = $1;", email.lower().strip())
+        user_id = user_row["id"]
+        org2_id = uuid.uuid4()
+        unassociated_org_id = uuid.uuid4()
+        now = datetime.now(timezone.utc)
+
+        await conn.execute(
+            "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, 'Org 2', $2, true);",
+            org2_id, f"org2-{uuid.uuid4().hex[:6]}"
+        )
+        await conn.execute(
+            "INSERT INTO organizations (id, name, slug, is_active) VALUES ($1, 'Unrelated Org', $2, true);",
+            unassociated_org_id, f"unrel-{uuid.uuid4().hex[:6]}"
+        )
+
+        await conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org2_id))
+        await conn.execute(
+            "INSERT INTO organization_members (id, org_id, user_id, role, joined_at) VALUES (gen_random_uuid(), $1, $2, 'Member', $3);",
+            org2_id, user_id, now
+        )
+
+    # 1. Missing CSRF yields 403
+    no_csrf_headers = {"Cookie": f"session_token={cookies['session_token']}"}
+    res_no_csrf = await async_client.post(
+        "/api/v1/auth/switch-org",
+        json={"org_id": str(org2_id)},
+        headers=no_csrf_headers
+    )
+    assert res_no_csrf.status_code == 403
+    assert "CSRF token missing or mismatch" in res_no_csrf.text
+
+    # 2. CSRF mismatch yields 403
+    bad_csrf_headers = {
+        "Cookie": f"session_token={cookies['session_token']}; csrf_token=real_csrf",
+        "x-csrf-token": "wrong_csrf",
+    }
+    res_bad_csrf = await async_client.post(
+        "/api/v1/auth/switch-org",
+        json={"org_id": str(org2_id)},
+        headers=bad_csrf_headers
+    )
+    assert res_bad_csrf.status_code == 403
+
+    # 3. Switching to an org user is not a member of yields 403
+    res_unassociated = await async_client.post(
+        "/api/v1/auth/switch-org",
+        json={"org_id": str(unassociated_org_id)},
+        headers=headers
+    )
+    assert res_unassociated.status_code == 403
+    assert "User is not an active member of the target organization" in res_unassociated.text
+
+    # 4. Valid switch rotates session token and CSRF token
+    res_valid = await async_client.post(
+        "/api/v1/auth/switch-org",
+        json={"org_id": str(org2_id)},
+        headers=headers
+    )
+    assert res_valid.status_code == 200
+    assert res_valid.json()["org_id"] == str(org2_id)
+    assert res_valid.json()["role"] == "Member"
+
+    new_session_token = res_valid.cookies.get("session_token")
+    new_csrf_token = res_valid.cookies.get("csrf_token")
+    assert new_session_token is not None
+    assert new_session_token != cookies["session_token"]
+    assert new_csrf_token is not None
+
+    # Old session token returns 401
+    res_old = await async_client.get("/api/v1/auth/me", headers=headers)
+    assert res_old.status_code == 401
+
+    # New session token authenticates with Org 2
+    new_headers = {
+        "Cookie": f"session_token={new_session_token}; csrf_token={new_csrf_token}",
+        "x-csrf-token": new_csrf_token,
+    }
+    res_new = await async_client.get("/api/v1/auth/me", headers=new_headers)
+    assert res_new.status_code == 200
+    assert res_new.json()["org_id"] == str(org2_id)
+    assert res_new.json()["role"] == "Member"
+

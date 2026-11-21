@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from fastapi import Request, HTTPException, status
 import asyncpg
 import redis.asyncio as aioredis
-from app.config import settings
+from app.config import settings, is_deployed_environment
 
 _pg_pool: Optional[asyncpg.Pool] = None
 _pg_pool_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -137,11 +137,11 @@ async def authenticate_ingest_request(request: Request) -> AuthenticatedTenant:
             detail="Missing required x-microinsight-api-key header"
         )
 
-    # Strictly prohibit test API keys from existing or functioning in production environments
-    if settings.ENVIRONMENT == "production" and (raw_key.startswith("pk_live_test_key") or "test" in raw_key.lower()):
+    # Strictly prohibit test API keys from existing or functioning in deployed environments
+    if is_deployed_environment() and (raw_key.startswith("pk_live_test_key") or "test" in raw_key.lower()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Test API keys are strictly prohibited in production environments"
+            detail="Test API keys are strictly prohibited in production and deployed environments"
         )
 
     key_hash = hash_api_key(raw_key)
