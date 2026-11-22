@@ -26,6 +26,7 @@ import {
   TopologyEdge,
   IncidentItem,
 } from "@/types/api";
+import { computeTopologyLayout } from "./layout";
 
 interface TopologyViewProps {
   onNavigateToIncidents: () => void;
@@ -170,57 +171,14 @@ export function TopologyView({
     );
   }, [processedEdges, visibleNodeIds]);
 
-  // Layout Algorithm: 4-tier DAG positioning to support up to 30+ nodes cleanly
+  // Layout Algorithm: Pure dynamic graph layout engine (zero hardcoded names or tiers)
   const layout = useMemo(() => {
-    const positions = new Map<string, { x: number; y: number }>();
-    if (visibleNodes.length === 0) return { positions, width: 1000, height: 600 };
-
-    // Categorize nodes by tier
-    const tiers: { [tier: number]: TopologyNode[] } = { 0: [], 1: [], 2: [], 3: [] };
-
-    // Find in-degrees
-    const inDegree = new Map<string, number>();
-    visibleNodes.forEach((n) => inDegree.set(n.id, 0));
-    visibleEdges.forEach((e) => {
-      inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
+    return computeTopologyLayout(visibleNodes, visibleEdges, {
+      horizontalSpacing: 300,
+      verticalSpacing: 110,
+      startX: 100,
+      startY: 80,
     });
-
-    for (const node of visibleNodes) {
-      if (node.is_inferred || node.type !== "service" || node.id === "unattributed") {
-        tiers[3].push(node); // Inferred databases, caches, external
-      } else if ((inDegree.get(node.id) || 0) === 0) {
-        tiers[0].push(node); // Entrypoint / Frontend / Gateway
-      } else if ((node.throughput_rps || 0) > 100) {
-        tiers[1].push(node); // Core intermediate services
-      } else {
-        tiers[2].push(node); // Downstream services
-      }
-    }
-
-    const tierX = [120, 420, 720, 1020];
-    let maxHeight = 600;
-
-    for (let t = 0; t <= 3; t++) {
-      const nodesInTier = tiers[t];
-      const count = nodesInTier.length;
-      const verticalSpacing = 110;
-      const totalTierHeight = count * verticalSpacing;
-      if (totalTierHeight > maxHeight) maxHeight = totalTierHeight;
-
-      const startY = 80;
-      nodesInTier.forEach((node, idx) => {
-        positions.set(node.id, {
-          x: tierX[t],
-          y: startY + idx * verticalSpacing,
-        });
-      });
-    }
-
-    return {
-      positions,
-      width: 1200,
-      height: Math.max(600, maxHeight + 100),
-    };
   }, [visibleNodes, visibleEdges]);
 
   // Pan / Drag handlers

@@ -30,6 +30,9 @@ import {
   ServiceListResponse,
   ServiceDetail,
   OrgMemberListResponse,
+  LogListResponse,
+  TraceDetailResponse,
+  MetricListResponse,
 } from "../types/api";
 
 export class ApiError extends Error {
@@ -257,6 +260,42 @@ export const api = {
       apiRequest<OverviewSeriesResponse>("/overview/series", {
         method: "GET",
         params: { time_range: timeRange, step_seconds: stepSeconds },
+      }),
+  },
+
+  // Real Telemetry Explorers (Logs, Traces, Metrics)
+  telemetry: {
+    getLogs: (params?: {
+      service?: string;
+      severity?: string;
+      time_range?: string;
+      start_time?: string;
+      end_time?: string;
+      query?: string;
+      trace_id?: string;
+      cursor?: string;
+      limit?: number;
+    }) =>
+      apiRequest<LogListResponse>("/telemetry/logs", {
+        method: "GET",
+        params,
+      }),
+    getTrace: (traceId: string, params?: { time_range?: string; start_time?: string; end_time?: string }) =>
+      apiRequest<TraceDetailResponse>(`/telemetry/spans/${encodeURIComponent(traceId)}`, {
+        method: "GET",
+        params,
+      }),
+    getMetrics: (params?: {
+      service?: string;
+      metric_name?: string;
+      time_range?: string;
+      start_time?: string;
+      end_time?: string;
+      step_seconds?: number;
+    }) =>
+      apiRequest<MetricListResponse>("/telemetry/metrics", {
+        method: "GET",
+        params,
       }),
   },
 };

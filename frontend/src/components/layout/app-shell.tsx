@@ -9,6 +9,9 @@ import { IncidentView } from "@/components/incident/incident-view";
 import { SettingsView } from "@/components/settings/settings-view";
 import { OverviewView } from "@/components/overview/overview-view";
 import { TopologyView } from "@/components/topology/topology-view";
+import { LogsExplorer } from "@/components/telemetry/logs-explorer";
+import { TraceWaterfall } from "@/components/telemetry/trace-waterfall";
+import { MetricsExplorer } from "@/components/telemetry/metrics-explorer";
 import { api, ApiError } from "@/lib/api-client";
 import { getSafeRedirectUrl } from "@/lib/auth-utils";
 import { UserMeResponse } from "@/types/api";
@@ -25,6 +28,7 @@ export function AppShell({ children }: AppShellProps) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [selectedTraceId, setSelectedTraceId] = useState<string>("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [environment, setEnvironment] = useState("production");
@@ -176,6 +180,21 @@ export function AppShell({ children }: AppShellProps) {
           onLogout={handleLogout}
         />
 
+        {/* Demo environment notification banner */}
+        {(currentUser?.org_name?.toLowerCase().includes("demo") || false) && (
+          <div
+            role="status"
+            aria-label="Demo environment notification banner"
+            className="flex items-center justify-between px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-medium"
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex h-2 w-2 rounded-full bg-amber-500" />
+              <span>Demo environment · Sample telemetry and synthetic microservices active</span>
+            </div>
+            <span className="text-[11px] opacity-80">Read-only sample data</span>
+          </div>
+        )}
+
         {/* Scrollable View Content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
           {children || (
@@ -186,6 +205,24 @@ export function AppShell({ children }: AppShellProps) {
                 onNavigateToIncidents={() => setActiveTab("incidents")}
                 onNavigateToSettings={() => setActiveTab("settings")}
               />
+            ) : activeTab === "logs" ? (
+              <LogsExplorer
+                initialTraceId={selectedTraceId}
+                onNavigateToTrace={(tid) => {
+                  setSelectedTraceId(tid);
+                  setActiveTab("traces");
+                }}
+              />
+            ) : activeTab === "traces" ? (
+              <TraceWaterfall
+                initialTraceId={selectedTraceId}
+                onNavigateToLogs={(tid, svc) => {
+                  setSelectedTraceId(tid);
+                  setActiveTab("logs");
+                }}
+              />
+            ) : activeTab === "metrics" ? (
+              <MetricsExplorer />
             ) : activeTab === "settings" || activeTab === "team" ? (
               <SettingsView currentUser={currentUser} />
             ) : (

@@ -573,3 +573,66 @@ export interface VerifyEmailRequest {
   /** Email verification token */
   token: string;
 }
+
+export interface LogItem {
+  id?: string;
+  timestamp: string;
+  service_name: string;
+  severity_number: number;
+  severity_text: string;
+  body: string;
+  trace_id?: string;
+  span_id?: string;
+  attributes: Record<string, unknown>;
+  resources: Record<string, unknown>;
+}
+
+export interface LogListResponse {
+  logs: LogItem[];
+  total: number;
+  next_cursor?: string;
+}
+
+export interface SpanItem {
+  span_id: string;
+  parent_span_id?: string;
+  service_name: string;
+  span_name: string;
+  span_kind: string;
+  status_code: string;
+  status_message: string;
+  duration_ns: number;
+  duration_ms: number;
+  start_time: string;
+  end_time: string;
+  attributes: Record<string, unknown>;
+  events: Array<{ name: string; timestamp: string; attributes: Record<string, unknown> }>;
+  children: SpanItem[];
+}
+
+export interface TraceDetailResponse {
+  trace_id: string;
+  root_service: string;
+  duration_ms: number;
+  start_time: string;
+  end_time: string;
+  span_count: number;
+  spans: SpanItem[];
+}
+
+export interface MetricPoint {
+  timestamp: string;
+  value: number;
+}
+
+export interface MetricSeries {
+  service_name: string;
+  metric_name: string;
+  unit?: string;
+  points: MetricPoint[];
+}
+
+export interface MetricListResponse {
+  time_range: string;
+  metrics: MetricSeries[];
+}

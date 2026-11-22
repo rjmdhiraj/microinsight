@@ -69,28 +69,36 @@ async def shutdown(ctx):
         await pg_pool.close()
 
 
-async def aggregate_dependencies_task(ctx):
+async def aggregate_dependencies_task(ctx, window_start: Optional[str] = None, window_end: Optional[str] = None):
     """
     1-minute scheduled job to aggregate span dependencies into ReplacingMergeTree tables.
     Runs every minute, recomputing whole-minute windows with late-span lookback
     (e.g., [T-2m, T-1m) and [T-3m, T-2m)) to accommodate network delays and clock skew.
+    Optionally accepts explicit window_start and window_end (ISO 8601 strings) for targeted rollups.
     """
-    logger.info("Executing scheduled dependency aggregation task...")
+    logger.info("Executing dependency aggregation task...")
     ch_client = ctx.get("ch_client")
     if not ch_client:
         ch_client = get_clickhouse_client()
 
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-    
-    # Recompute current closed window [T-2m, T-1m)
-    w_curr_end = now - timedelta(minutes=1)
-    w_curr_start = w_curr_end - timedelta(minutes=1)
-
-    # Late-span lookback window [T-3m, T-2m)
-    w_lookback_end = w_curr_start
-    w_lookback_start = w_lookback_end - timedelta(minutes=1)
-
     try:
+        if window_start and window_end:
+            w_start = datetime.fromisoformat(window_start)
+            w_end = datetime.fromisoformat(window_end)
+            recompute_window(ch_client, w_start, w_end)
+            logger.info(f"Dependency aggregation completed for explicit window {w_start}..{w_end}")
+            return {"status": "completed", "windows": [str(w_start), str(w_end)]}
+
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        
+        # Recompute current closed window [T-2m, T-1m)
+        w_curr_end = now - timedelta(minutes=1)
+        w_curr_start = w_curr_end - timedelta(minutes=1)
+
+        # Late-span lookback window [T-3m, T-2m)
+        w_lookback_end = w_curr_start
+        w_lookback_start = w_lookback_end - timedelta(minutes=1)
+
         # Recompute lookback window first
         recompute_window(ch_client, w_lookback_start, w_lookback_end)
         # Recompute primary closed window

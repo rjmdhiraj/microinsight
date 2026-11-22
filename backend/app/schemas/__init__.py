@@ -28,6 +28,15 @@ from app.schemas.events import (
     DeploymentEventRequest,
     DeploymentEventResponse,
 )
+from app.schemas.telemetry import (
+    LogItem,
+    LogListResponse,
+    SpanItem,
+    TraceDetailResponse,
+    MetricPoint,
+    MetricSeries,
+    MetricListResponse,
+)
 
 __all__ = [
     "ServiceStatus",
@@ -64,4 +73,11 @@ __all__ = [
     "AlertTestResponse",
     "DeploymentEventRequest",
     "DeploymentEventResponse",
+    "LogItem",
+    "LogListResponse",
+    "SpanItem",
+    "TraceDetailResponse",
+    "MetricPoint",
+    "MetricSeries",
+    "MetricListResponse",
 ]

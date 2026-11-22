@@ -13,6 +13,7 @@ import {
   RefreshCw,
   PlusCircle,
   ExternalLink,
+  HelpCircle,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -80,9 +81,28 @@ export function OverviewView({
 
   const hasTelemetry = nodes.length > 0 || points.length > 0;
 
+  // Stale Telemetry Detection (> 15 minutes without reporting)
+  const isTelemetryRecent = useMemo(() => {
+    if (points.length === 0 && nodes.length === 0) return false;
+    const now = Date.now();
+    let mostRecentMs = 0;
+    for (const p of points) {
+      const t = new Date(p.timestamp).getTime();
+      if (!isNaN(t) && t > mostRecentMs) mostRecentMs = t;
+    }
+    if (topologyData?.window_end) {
+      const t = new Date(topologyData.window_end).getTime();
+      if (!isNaN(t) && t > mostRecentMs) mostRecentMs = t;
+    }
+    if (mostRecentMs === 0) return false;
+    // An org whose telemetry stopped > 15 minutes ago must show 'No recent data', never 'healthy'
+    return (now - mostRecentMs) <= 15 * 60 * 1000;
+  }, [points, nodes, topologyData]);
+
   // Real Health Calculation
   const healthStatus = useMemo(() => {
     if (!hasTelemetry) return "nodata";
+    if (!isTelemetryRecent) return "stale";
     const criticalNodes = nodes.filter((n) => n.status === "critical");
     const degradedNodes = nodes.filter((n) => n.status === "degraded");
     const openIncidents = incidents.length;
@@ -94,7 +114,7 @@ export function OverviewView({
       return "degraded";
     }
     return "healthy";
-  }, [nodes, incidents, hasTelemetry]);
+  }, [nodes, incidents, hasTelemetry, isTelemetryRecent]);
 
   // Aggregate Golden Signals
   const latestPoint = points.length > 0 ? points[points.length - 1] : null;
@@ -211,6 +231,8 @@ export function OverviewView({
             ? "border-rose-500/30 bg-rose-500/5"
             : healthStatus === "degraded"
             ? "border-amber-500/30 bg-amber-500/5"
+            : healthStatus === "stale"
+            ? "border-slate-500/30 bg-slate-500/5"
             : "border-emerald-500/30 bg-emerald-500/5"
         }`}
       >
@@ -222,6 +244,8 @@ export function OverviewView({
                   ? "bg-rose-500 animate-pulse"
                   : healthStatus === "degraded"
                   ? "bg-amber-500 animate-pulse"
+                  : healthStatus === "stale"
+                  ? "bg-slate-400"
                   : "bg-emerald-500"
               }`}
             />
@@ -230,12 +254,16 @@ export function OverviewView({
                 ? `System Degraded · ${incidents.length} Active Incident${incidents.length === 1 ? "" : "s"}`
                 : healthStatus === "degraded"
                 ? "System Degraded · Elevated Error Rate Detected"
+                : healthStatus === "stale"
+                ? "No recent data · Telemetry Inactive"
                 : "System Operational · All Monitored Services Healthy"}
             </h1>
           </div>
           <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
             {healthStatus === "healthy"
               ? "All rolling error rates and latency distributions remain within expected MAD thresholds."
+              : healthStatus === "stale"
+              ? "Monitored services have not reported spans or metrics in over 15 minutes. Ingestion may be paused or offline."
               : `Observed across ${activeServicesCount} monitored services and ${nodes.length} total topology nodes.`}
           </p>
         </div>
@@ -263,9 +291,19 @@ export function OverviewView({
       {/* 2. Golden Signals Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Availability */}
-        <div className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] space-y-2">
+        <div className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] space-y-2 relative group">
           <div className="flex items-center justify-between text-xs text-[var(--color-text-tertiary)]">
-            <span className="uppercase tracking-wider font-semibold">Availability</span>
+            <div className="flex items-center gap-1.5">
+              <span className="uppercase tracking-wider font-semibold">Availability</span>
+              <div
+                tabIndex={0}
+                role="button"
+                aria-label="Availability SLA definition"
+                className="cursor-help text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] focus:outline-hidden"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+              </div>
+            </div>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-2xl font-bold tracking-tight text-[var(--color-text-primary)]">
@@ -273,6 +311,13 @@ export function OverviewView({
           </div>
           <div className="text-[11px] text-[var(--color-text-secondary)] font-medium">
             Rolling aggregate SLA
+          </div>
+          {/* Tooltip on Hover/Focus */}
+          <div
+            role="tooltip"
+            className="absolute left-4 -bottom-16 z-20 hidden group-hover:block group-focus-within:block max-w-xs p-2 text-[11px] rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-secondary)] shadow-md"
+          >
+            Availability is defined as max(0, 100 - Error Rate %), representing the percentage of HTTP/gRPC requests successfully processed without 5xx server errors across the active evaluation window.
           </div>
         </div>
 

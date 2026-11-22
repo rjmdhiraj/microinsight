@@ -13,6 +13,15 @@ from app.schemas.topology import (
     ServiceTopologyResponse,
 )
 from app.schemas.overview import OverviewSeriesResponse, OverviewTimeSeriesPoint
+from app.schemas.telemetry import (
+    LogItem,
+    LogListResponse,
+    SpanItem,
+    TraceDetailResponse,
+    MetricPoint,
+    MetricSeries,
+    MetricListResponse,
+)
 
 logger = logging.getLogger("microinsight.query.telemetry")
 
@@ -342,12 +351,20 @@ class TelemetryQueryService:
         now = datetime.now(timezone.utc)
         if time_range == "6h":
             delta = timedelta(hours=6)
+            if step_seconds is None or step_seconds == 60:
+                step_seconds = 300
         elif time_range == "24h":
             delta = timedelta(hours=24)
+            if step_seconds is None or step_seconds == 60:
+                step_seconds = 900
         elif time_range == "7d":
             delta = timedelta(days=7)
+            if step_seconds is None or step_seconds == 60:
+                step_seconds = 3600
         else:
             delta = timedelta(hours=1)
+            if step_seconds is None:
+                step_seconds = 60
 
         window_start = now - delta
         window_end = now
@@ -402,6 +419,336 @@ class TelemetryQueryService:
             time_range=time_range,
             step_seconds=step_seconds,
             points=points,
+        )
+
+    def get_logs(
+        self,
+        org_id: str,
+        service: Optional[str] = None,
+        severity: Optional[str] = None,
+        query: Optional[str] = None,
+        trace_id: Optional[str] = None,
+        time_range: str = "1h",
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> LogListResponse:
+        now = datetime.now(timezone.utc)
+        if end_time is None:
+            end_time = now
+        if start_time is None:
+            delta = timedelta(days=7) if time_range == "7d" else (
+                timedelta(hours=24) if time_range == "24h" else (
+                    timedelta(hours=6) if time_range == "6h" else timedelta(hours=1)
+                )
+            )
+            start_time = end_time - delta
+
+        if (end_time - start_time) > timedelta(days=30):
+            raise ValueError("Requested time range exceeds 30-day limit")
+
+        limit = min(500, max(1, limit))
+        offset = max(0, offset)
+
+        params: Dict[str, Any] = {
+            "org_id": org_id,
+            "start_time": start_time.strftime("%Y-%m-%d %H:%M:%S"),
+            "end_time": end_time.strftime("%Y-%m-%d %H:%M:%S"),
+            "limit": limit,
+            "offset": offset,
+        }
+
+        where_clauses = [
+            "org_id = %(org_id)s",
+            "timestamp >= %(start_time)s",
+            "timestamp <= %(end_time)s",
+        ]
+
+        if service:
+            where_clauses.append("service_name = %(service)s")
+            params["service"] = service
+
+        if severity:
+            where_clauses.append("severity_text = %(severity)s")
+            params["severity"] = severity.upper()
+
+        if trace_id:
+            where_clauses.append("trace_id = %(trace_id)s")
+            params["trace_id"] = trace_id
+
+        if query:
+            where_clauses.append("positionCaseInsensitive(body, %(query)s) > 0")
+            params["query"] = query
+
+        sql_where = " AND ".join(where_clauses)
+
+        sql = f"""
+        SELECT
+            toString(timestamp) AS ts,
+            service_name,
+            severity_number,
+            severity_text,
+            body,
+            trace_id,
+            span_id,
+            attributes,
+            resources
+        FROM otel_logs
+        WHERE {sql_where}
+        ORDER BY timestamp DESC
+        LIMIT %(limit)s OFFSET %(offset)s;
+        """
+
+        client = self._get_client()
+        try:
+            result = client.query(sql, parameters=params)
+        finally:
+            client.close()
+
+        logs: List[LogItem] = []
+        for row in result.result_rows:
+            ts, svc, sev_num, sev_txt, body, tid, sid, attrs, res = row
+            logs.append(LogItem(
+                timestamp=str(ts),
+                service_name=svc,
+                severity_number=int(sev_num),
+                severity_text=sev_txt,
+                body=body,
+                trace_id=tid if tid else None,
+                span_id=sid if sid else None,
+                attributes=dict(attrs) if attrs else {},
+                resources=dict(res) if res else {},
+            ))
+
+        next_cursor = str(offset + limit) if len(logs) == limit else None
+        return LogListResponse(
+            logs=logs,
+            total=len(logs),
+            next_cursor=next_cursor,
+        )
+
+    def get_trace_tree(
+        self,
+        org_id: str,
+        trace_id: str,
+        time_range: str = "7d",
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+    ) -> TraceDetailResponse:
+        now = datetime.now(timezone.utc)
+        if end_time is None:
+            end_time = now
+        if start_time is None:
+            delta = timedelta(days=7) if time_range == "7d" else (
+                timedelta(days=30) if time_range == "30d" else timedelta(hours=24)
+            )
+            start_time = end_time - delta
+
+        if (end_time - start_time) > timedelta(days=30):
+            raise ValueError("Requested time range exceeds 30-day limit")
+
+        params: Dict[str, Any] = {
+            "org_id": org_id,
+            "trace_id": trace_id,
+            "start_time": start_time.strftime("%Y-%m-%d %H:%M:%S"),
+            "end_time": end_time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+        sql = """
+        SELECT
+            span_id,
+            parent_span_id,
+            service_name,
+            span_name,
+            span_kind,
+            status_code,
+            status_message,
+            duration_ns,
+            toString(start_time) AS st,
+            toString(end_time) AS et,
+            attributes,
+            events.name,
+            events.timestamp,
+            events.attributes
+        FROM otel_spans
+        WHERE org_id = %(org_id)s
+          AND trace_id = %(trace_id)s
+          AND start_time >= %(start_time)s
+          AND start_time <= %(end_time)s
+        ORDER BY start_time ASC;
+        """
+
+        client = self._get_client()
+        try:
+            result = client.query(sql, parameters=params)
+        finally:
+            client.close()
+
+        if not result.result_rows:
+            return TraceDetailResponse(
+                trace_id=trace_id,
+                root_service="unknown",
+                duration_ms=0.0,
+                start_time="",
+                end_time="",
+                span_count=0,
+                spans=[],
+            )
+
+        raw_spans: List[SpanItem] = []
+        span_map: Dict[str, SpanItem] = {}
+
+        for row in result.result_rows:
+            sid, pid, svc, sname, skind, scode, smsg, dur_ns, st, et, attrs, ev_names, ev_times, ev_attrs = row
+            dur_ns = int(dur_ns)
+            dur_ms = round(dur_ns / 1e6, 3)
+
+            events_list = []
+            if ev_names and len(ev_names) > 0:
+                for idx in range(len(ev_names)):
+                    events_list.append({
+                        "name": ev_names[idx] if idx < len(ev_names) else "",
+                        "timestamp": str(ev_times[idx]) if idx < len(ev_times) else "",
+                        "attributes": dict(ev_attrs[idx]) if idx < len(ev_attrs) else {},
+                    })
+
+            span_item = SpanItem(
+                span_id=sid,
+                parent_span_id=pid if pid else None,
+                service_name=svc,
+                span_name=sname,
+                span_kind=skind,
+                status_code=scode,
+                status_message=smsg or "",
+                duration_ns=dur_ns,
+                duration_ms=dur_ms,
+                start_time=str(st),
+                end_time=str(et),
+                attributes=dict(attrs) if attrs else {},
+                events=events_list,
+                children=[],
+            )
+            raw_spans.append(span_item)
+            span_map[sid] = span_item
+
+        # Assemble tree hierarchy
+        root_spans: List[SpanItem] = []
+        for s in raw_spans:
+            if s.parent_span_id and s.parent_span_id in span_map:
+                span_map[s.parent_span_id].children.append(s)
+            else:
+                root_spans.append(s)
+
+        first_span = raw_spans[0]
+        last_span = raw_spans[-1]
+        root_service = root_spans[0].service_name if root_spans else first_span.service_name
+        total_duration_ms = max(s.duration_ms for s in raw_spans)
+
+        return TraceDetailResponse(
+            trace_id=trace_id,
+            root_service=root_service,
+            duration_ms=total_duration_ms,
+            start_time=first_span.start_time,
+            end_time=last_span.end_time,
+            span_count=len(raw_spans),
+            spans=root_spans if root_spans else raw_spans,
+        )
+
+    def get_metrics(
+        self,
+        org_id: str,
+        service: Optional[str] = None,
+        metric_name: Optional[str] = None,
+        time_range: str = "1h",
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        step_seconds: Optional[int] = None,
+    ) -> MetricListResponse:
+        now = datetime.now(timezone.utc)
+        if end_time is None:
+            end_time = now
+        if start_time is None:
+            delta = timedelta(days=7) if time_range == "7d" else (
+                timedelta(hours=24) if time_range == "24h" else (
+                    timedelta(hours=6) if time_range == "6h" else timedelta(hours=1)
+                )
+            )
+            start_time = end_time - delta
+
+        if (end_time - start_time) > timedelta(days=30):
+            raise ValueError("Requested time range exceeds 30-day limit")
+
+        if step_seconds is None:
+            step_seconds = 3600 if time_range == "7d" else (
+                900 if time_range == "24h" else (300 if time_range == "6h" else 60)
+            )
+
+        params: Dict[str, Any] = {
+            "org_id": org_id,
+            "start_time": start_time.strftime("%Y-%m-%d %H:%M:%S"),
+            "end_time": end_time.strftime("%Y-%m-%d %H:%M:%S"),
+            "step_seconds": step_seconds,
+        }
+
+        where_clauses = [
+            "org_id = %(org_id)s",
+            "timestamp >= %(start_time)s",
+            "timestamp <= %(end_time)s",
+        ]
+
+        if service:
+            where_clauses.append("service_name = %(service)s")
+            params["service"] = service
+
+        if metric_name:
+            where_clauses.append("metric_name = %(metric_name)s")
+            params["metric_name"] = metric_name
+
+        sql_where = " AND ".join(where_clauses)
+
+        sql = f"""
+        SELECT
+            toStartOfInterval(timestamp, INTERVAL %(step_seconds)s SECOND) AS bucket,
+            service_name,
+            metric_name,
+            avg(value) AS avg_value
+        FROM otel_metrics
+        WHERE {sql_where}
+        GROUP BY bucket, service_name, metric_name
+        ORDER BY bucket ASC;
+        """
+
+        client = self._get_client()
+        try:
+            result = client.query(sql, parameters=params)
+        finally:
+            client.close()
+
+        series_map: Dict[tuple, List[MetricPoint]] = {}
+        for row in result.result_rows:
+            bucket, svc, mname, val = row
+            key = (str(svc), str(mname))
+            if key not in series_map:
+                series_map[key] = []
+            series_map[key].append(MetricPoint(
+                timestamp=bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket),
+                value=round(float(val), 4),
+            ))
+
+        metrics_list: List[MetricSeries] = []
+        for (svc, mname), points in series_map.items():
+            unit = "percent" if "utilization" in mname else ("bytes" if "memory" in mname else None)
+            metrics_list.append(MetricSeries(
+                service_name=svc,
+                metric_name=mname,
+                unit=unit,
+                points=points,
+            ))
+
+        return MetricListResponse(
+            time_range=time_range,
+            metrics=metrics_list,
         )
 
 

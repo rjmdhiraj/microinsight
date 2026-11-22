@@ -27,9 +27,10 @@ sys.path.insert(0, str(ROOT_DIR / "ai-engine"))
 import httpx
 import socket
 import asyncpg
-import clickhouse_connect
 from app.config import settings
-from engine.rollup import recompute_window
+from app.query.telemetry import telemetry_query_service
+from arq import create_pool
+from arq.connections import RedisSettings
 
 
 def resolve_host(host: str) -> str:
@@ -45,6 +46,8 @@ settings.CLICKHOUSE_HOST = resolve_host(settings.CLICKHOUSE_HOST)
 settings.REDIS_HOST = resolve_host(settings.REDIS_HOST)
 
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
 from opentelemetry.proto.common.v1.common_pb2 import KeyValue, AnyValue
 
 DEMO_API_KEY = "pk_live_demo_30_services_ingest_key_2026"
@@ -133,12 +136,18 @@ def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
+def get_edge_trace_id(batch_idx: int, caller: str, callee: str) -> bytes:
+    caller_h = int(hashlib.md5(caller.encode()).hexdigest()[:8], 16)
+    callee_h = int(hashlib.md5(callee.encode()).hexdigest()[:8], 16)
+    return bytes.fromhex(f"{batch_idx:08x}{caller_h:08x}{callee_h:08x}abcdef01")
+
+
 def build_trace_batch(now: datetime, batch_idx: int) -> bytes:
     req = ExportTraceServiceRequest()
     nano_base = int(now.timestamp() * 1e9)
 
     for caller, callee, is_anom in DEPENDENCY_EDGES:
-        trace_id = bytes.fromhex(f"{batch_idx:08x}{hash(caller) & 0xffffffff:08x}{hash(callee) & 0xffffffff:08x}{int(time.time()) & 0xffffffff:08x}")
+        trace_id = get_edge_trace_id(batch_idx, caller, callee)
         client_span_id = bytes.fromhex(f"{hash(caller) & 0xffffffff:08x}{batch_idx:08x}")
         server_span_id = bytes.fromhex(f"{hash(callee) & 0xffffffff:08x}{batch_idx:08x}")
 
@@ -204,6 +213,73 @@ def build_trace_batch(now: datetime, batch_idx: int) -> bytes:
     return req.SerializeToString()
 
 
+def build_logs_batch(now: datetime, batch_idx: int) -> bytes:
+    req = ExportLogsServiceRequest()
+    nano_base = int(now.timestamp() * 1e9)
+
+    for idx, (svc, tier) in enumerate(SERVICES_LIST):
+        matched_edge = next((e for e in DEPENDENCY_EDGES if e[0] == svc or e[1] == svc), ("api-gateway", svc, False))
+        trace_id = get_edge_trace_id(batch_idx, matched_edge[0], matched_edge[1])
+        rl = req.resource_logs.add()
+        rl.resource.attributes.append(KeyValue(key="service.name", value=AnyValue(string_value=svc)))
+        sl = rl.scope_logs.add()
+
+        # Regular INFO log
+        rec_info = sl.log_records.add()
+        rec_info.trace_id = trace_id
+        rec_info.time_unix_nano = nano_base + (idx * 1_000_000)
+        rec_info.severity_number = 9
+        rec_info.severity_text = "INFO"
+        rec_info.body.string_value = f"Service '{svc}' processed incoming request batch {batch_idx} successfully."
+        rec_info.attributes.append(KeyValue(key="tier", value=AnyValue(string_value=tier)))
+        rec_info.attributes.append(KeyValue(key="http.status_code", value=AnyValue(int_value=200)))
+
+        # Anomalous / Error logs for problematic services
+        if svc in ("order-service", "payment-service", "billing-service"):
+            rec_err = sl.log_records.add()
+            rec_err.trace_id = trace_id
+            rec_err.time_unix_nano = nano_base + (idx * 1_000_000) + 500_000
+            rec_err.severity_number = 17
+            rec_err.severity_text = "ERROR"
+            rec_err.body.string_value = f"Downstream dependency connection timeout in {svc} while communicating with payment-service: host unreachable after 250ms"
+            rec_err.attributes.append(KeyValue(key="tier", value=AnyValue(string_value=tier)))
+            rec_err.attributes.append(KeyValue(key="error.type", value=AnyValue(string_value="ConnectionTimeoutError")))
+            rec_err.attributes.append(KeyValue(key="http.status_code", value=AnyValue(int_value=504)))
+
+    return req.SerializeToString()
+
+
+def build_metrics_batch(now: datetime, batch_idx: int) -> bytes:
+    req = ExportMetricsServiceRequest()
+    nano_base = int(now.timestamp() * 1e9)
+
+    for idx, (svc, tier) in enumerate(SERVICES_LIST):
+        rm = req.resource_metrics.add()
+        rm.resource.attributes.append(KeyValue(key="service.name", value=AnyValue(string_value=svc)))
+        sm = rm.scope_metrics.add()
+
+        # 1. CPU Utilization
+        m_cpu = sm.metrics.add()
+        m_cpu.name = "process.cpu.utilization"
+        dp_cpu = m_cpu.gauge.data_points.add()
+        dp_cpu.time_unix_nano = nano_base
+        # Elevated CPU for anomalous services
+        cpu_val = 0.82 if svc in ("payment-service", "order-service") else (0.10 + ((idx % 8) * 0.05))
+        dp_cpu.as_double = cpu_val
+        dp_cpu.attributes.append(KeyValue(key="service.name", value=AnyValue(string_value=svc)))
+
+        # 2. Memory Usage (bytes)
+        m_mem = sm.metrics.add()
+        m_mem.name = "process.memory.usage"
+        dp_mem = m_mem.gauge.data_points.add()
+        dp_mem.time_unix_nano = nano_base
+        mem_val = 524_288_000.0 if svc in ("payment-service", "order-service") else (104_857_600.0 + (idx * 12_500_000.0))
+        dp_mem.as_double = mem_val
+        dp_mem.attributes.append(KeyValue(key="service.name", value=AnyValue(string_value=svc)))
+
+    return req.SerializeToString()
+
+
 async def main():
     print("Initializing 30-service topology generation...")
     pg_conn = await asyncpg.connect(
@@ -241,45 +317,96 @@ async def main():
     )
     await pg_conn.close()
 
-    # 3. Post traces to real HTTP Ingest Gateway endpoint (/v1/traces)
+    # 3. Post traces, logs, and metrics to real HTTP Ingest Gateway endpoints
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-    ingest_url = "http://127.0.0.1:8000/v1/traces"
+    base_ingest_url = "http://127.0.0.1:8000/v1"
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        print(f"Streaming OTLP traces across {len(SERVICES_LIST)} services into {ingest_url}...")
+        print(f"Streaming OTLP telemetry across {len(SERVICES_LIST)} services into {base_ingest_url}...")
         for batch_idx in range(5):
-            payload = build_trace_batch(now - timedelta(minutes=batch_idx * 2), batch_idx)
-            res = await client.post(
-                ingest_url,
-                content=payload,
+            batch_time = now - timedelta(minutes=batch_idx * 2)
+
+            # Spans
+            trace_payload = build_trace_batch(batch_time, batch_idx)
+            res_t = await client.post(
+                f"{base_ingest_url}/traces",
+                content=trace_payload,
                 headers={
                     "Content-Type": "application/x-protobuf",
                     "x-microinsight-api-key": DEMO_API_KEY,
                 }
             )
-            if res.status_code != 200:
-                print(f"Ingest failed (status {res.status_code}): {res.text}")
+
+            # Logs
+            logs_payload = build_logs_batch(batch_time, batch_idx)
+            res_l = await client.post(
+                f"{base_ingest_url}/logs",
+                content=logs_payload,
+                headers={
+                    "Content-Type": "application/x-protobuf",
+                    "x-microinsight-api-key": DEMO_API_KEY,
+                }
+            )
+
+            # Metrics
+            metrics_payload = build_metrics_batch(batch_time, batch_idx)
+            res_m = await client.post(
+                f"{base_ingest_url}/metrics",
+                content=metrics_payload,
+                headers={
+                    "Content-Type": "application/x-protobuf",
+                    "x-microinsight-api-key": DEMO_API_KEY,
+                }
+            )
+
+            if res_t.status_code != 200 or res_l.status_code != 200 or res_m.status_code != 200:
+                print(f"Ingest batch {batch_idx + 1} warning: traces={res_t.status_code}, logs={res_l.status_code}, metrics={res_m.status_code}")
             else:
-                print(f"  Batch {batch_idx + 1}/5 ingested successfully.")
+                print(f"  Batch {batch_idx + 1}/5 (traces, logs, metrics) ingested successfully.")
 
     # Allow buffer flush to ClickHouse
-    await asyncio.sleep(1.0)
+    await asyncio.sleep(2.0)
 
-    # 4. Trigger rollups across the active window
+    # 4. Enqueue rollup aggregation task to ARQ Worker (no direct DB writes)
     w_start = now - timedelta(hours=1)
     w_end = now + timedelta(minutes=5)
-    print(f"Recomputing rollups from {w_start} to {w_end} in ClickHouse...")
-    ch_client = clickhouse_connect.get_client(
-        host=settings.CLICKHOUSE_HOST,
-        port=settings.CLICKHOUSE_PORT,
-        username=settings.CLICKHOUSE_WORKER_USER,
-        password=settings.CLICKHOUSE_WORKER_PASSWORD,
-        database=settings.CLICKHOUSE_DB if settings.CLICKHOUSE_DB != "default" else "microinsight_telemetry",
-    )
-    recompute_window(ch_client, w_start, w_end)
-    ch_client.close()
+    print("Enqueueing aggregate_dependencies_task to running ARQ Worker pool via Redis...")
 
-    print("30-service topology generation successfully completed!")
+    redis_pool = await create_pool(
+        RedisSettings(
+            host=settings.REDIS_HOST,
+            port=settings.REDIS_PORT,
+            password=settings.REDIS_PASSWORD or None,
+        )
+    )
+    job = await redis_pool.enqueue_job(
+        "aggregate_dependencies_task",
+        window_start=w_start.isoformat(),
+        window_end=w_end.isoformat(),
+    )
+    print(f"Enqueued ARQ job ID '{job.job_id}'; awaiting worker processing...")
+    worker_res = await job.result(timeout=20.0)
+    print(f"ARQ Worker successfully finished rollups: {worker_res}")
+    await redis_pool.close()
+
+    # 5. Fetch and print resulting topology response
+    print("\nFetching real topology response from TelemetryQueryService...")
+    topo = telemetry_query_service.get_topology(
+        org_id=str(demo_org_id),
+        window_start=w_start,
+        window_end=w_end,
+    )
+    print(f"Topology Summary:")
+    print(f"  Total Nodes: {len(topo.nodes)} (Inferred: {sum(1 for n in topo.nodes if n.is_inferred)})")
+    print(f"  Total Edges: {len(topo.edges)}")
+    print("Sample Nodes:")
+    for n in topo.nodes[:5]:
+        print(f"  - {n.name} (type={n.type.value}, rps={n.throughput_rps}, err={n.error_rate}%, p95={n.p95_latency_ms}ms)")
+    print("Sample Edges:")
+    for e in topo.edges[:5]:
+        print(f"  - {e.source} -> {e.target} (rps={e.throughput_rps}, err={e.error_rate}%, p95={e.p95_latency_ms}ms)")
+
+    print("\n30-service topology generation successfully completed!")
 
 
 if __name__ == "__main__":

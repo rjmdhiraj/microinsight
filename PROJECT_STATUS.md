@@ -121,9 +121,30 @@
     - Automated Axe accessibility scan achieves 100% WCAG 2.1 AA compliance with 0 violations across Overview and Topology.
     - High-contrast color palette, accessible SVG interactive buttons, and WCAG 2.5.3 compliant accessible naming.
     - 1440x900 screenshots in light and dark mode saved in `docs/screenshots/step4/`.
+- **Frontend on Real APIs (`Task 9 - Step 5: Logs, Traces & Metrics Explorers + Step 4 Follow-Ups`) [done]**:
+  - **Step 4 Follow-Up Verification**:
+    - *Telemetry Stream & ARQ Worker Ingestion*: `infra/scripts/generate_30_service_topology.py` emits OTLP traces (`/v1/traces`), logs (`/v1/logs`), and metrics (`/v1/metrics`) with authenticated API key, enqueues `aggregate_dependencies_task` to the running ARQ worker container (`microinsight-worker`) via Redis, and queries real topology. Zero direct DB rollup writes.
+    - *Dynamic Topology Graph Engine*: `frontend/src/components/topology/layout.ts` computes topology layout dynamically from arbitrary graphs with bounded cycle breaking and isolated node placement. Vitest tests verify layout on multi-tier graphs, cyclic dependencies (`A -> B -> C -> A`), and orphan nodes.
+    - *Database Cleanup Table Audit*: Verified all 19 PostgreSQL tables in `tests/e2e_db_helper.py` exist in PostgreSQL `information_schema.tables` with zero missing tables.
+    - *Pytest Line Reporting Consistency*: Verified `pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returns 0 lines; all test lines print full file path.
+    - *Overview Availability & Downsampling*: Documented Availability SLA formula in accessible tooltip (`max(0, 100 - error_rate)`). Measured `/overview/series` downsampling: 24h uses 900s buckets (0.43 KB, 29 ms), 7d uses 3600s buckets (0.30 KB, 13 ms). Verified that an org whose telemetry stopped reporting > 15m ago displays "No recent data · Telemetry Inactive", never "healthy".
+    - *Demo Environment Notification Banner*: Visible banner rendered on demo org views (`[aria-label="Demo environment notification banner"]`).
+  - **Real Telemetry Endpoints & TelemetryQueryService**:
+    - `GET /api/v1/telemetry/logs`: Filter by service, severity, query, trace_id, time range, cursor pagination, hard 500 row limit.
+    - `GET /api/v1/telemetry/spans/{trace_id}`: Hierarchical span tree assembly, parent/child relationships, duration bars.
+    - `GET /api/v1/telemetry/metrics`: CPU and memory time-series by service with dynamic downsampling.
+    - Strictly parameterized ClickHouse SQL, enforced org_id tenant isolation, and 30-day range limit rejection (HTTP 400).
+    - Tests in `tests/test_telemetry_explorers.py` verify cross-tenant isolation, SQL injection payloads across all filters, oversized range rejection, cursor pagination, and span tree hierarchy.
+  - **Frontend Telemetry Explorers**:
+    - *Logs Explorer* (`/logs`): Structured logs search, service/severity filters, severity badges, expandable JSON attributes/resources viewer, jump to correlated trace.
+    - *Trace Waterfall* (`/traces`): Span hierarchy tree, service boundaries, failed spans highlighted in rose, relative duration bars, jump to logs.
+    - *Metrics Explorer* (`/metrics`): Resource utilization (CPU % and memory bytes), time range windows, summary stat cards, period comparison toggle.
+    - Zero HTML injection; all telemetry messages and attributes rendered strictly as plain text.
+    - 100% WCAG 2.1 AA Axe compliance (0 violations) across all views.
+    - Screenshots captured at 1440x900 in light and dark mode in `docs/screenshots/step5/`.
 
 ## In progress
-- (none - ready for Task 9 / Frontend Pages)
+- (none - Step 5 complete, ready for review)
 
 ## Pending (MVP order)
 8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
