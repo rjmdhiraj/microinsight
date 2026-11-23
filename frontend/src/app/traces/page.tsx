@@ -9,10 +9,12 @@ function TraceWaterfallContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const traceId = searchParams.get("trace_id") || undefined;
+  const timeRange = searchParams.get("time_range") || undefined;
 
   return (
     <TraceWaterfall
       initialTraceId={traceId}
+      initialTimeRange={timeRange}
       onNavigateToLogs={(tid, svc) => router.push(`/logs?trace_id=${encodeURIComponent(tid)}`)}
     />
   );

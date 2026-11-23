@@ -1,8 +1,10 @@
 import logging
+import re
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
 import clickhouse_connect
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from app.config import settings
 from app.schemas.services import ServiceItem, ServiceDetail, ServiceListResponse, ServiceStatus
@@ -24,6 +26,8 @@ from app.schemas.telemetry import (
 )
 
 logger = logging.getLogger("microinsight.query.telemetry")
+
+RE_TRACE_ID = re.compile(r"^[0-9a-fA-F]{32}$")
 
 
 def classify_node_type(name: str) -> NodeType:
@@ -59,13 +63,22 @@ class TelemetryQueryService:
         self.password = settings.CLICKHOUSE_PASSWORD
         self.database = settings.CLICKHOUSE_DB if settings.CLICKHOUSE_DB != "default" else "microinsight_telemetry"
 
-    def _get_client(self) -> clickhouse_connect.driver.Client:
+    def _get_client(self, extra_settings: Optional[dict] = None) -> clickhouse_connect.driver.Client:
+        query_settings = {
+            "readonly": 1,
+            "max_execution_time": 5,
+            "max_memory_usage": 100_000_000,
+            "max_rows_to_read": 1_000_000,
+        }
+        if extra_settings:
+            query_settings.update(extra_settings)
         return clickhouse_connect.get_client(
             host=self.host,
             port=self.port,
             username=self.user,
             password=self.password,
             database=self.database,
+            settings=query_settings,
         )
 
     def get_topology(
@@ -474,6 +487,8 @@ class TelemetryQueryService:
             params["severity"] = severity.upper()
 
         if trace_id:
+            if not RE_TRACE_ID.match(trace_id):
+                raise ValueError("Invalid trace_id: must be 32 hexadecimal characters")
             where_clauses.append("trace_id = %(trace_id)s")
             params["trace_id"] = trace_id
 
@@ -536,6 +551,9 @@ class TelemetryQueryService:
         start_time: Optional[datetime] = None,
         end_time: Optional[datetime] = None,
     ) -> TraceDetailResponse:
+        if not RE_TRACE_ID.match(trace_id):
+            raise ValueError("Invalid trace_id: must be 32 hexadecimal characters")
+
         now = datetime.now(timezone.utc)
         if end_time is None:
             end_time = now

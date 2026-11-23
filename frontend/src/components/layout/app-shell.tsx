@@ -185,13 +185,13 @@ export function AppShell({ children }: AppShellProps) {
           <div
             role="status"
             aria-label="Demo environment notification banner"
-            className="flex items-center justify-between px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-medium"
+            className="flex items-center justify-between px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-900 dark:text-amber-200 text-xs font-medium"
           >
             <div className="flex items-center gap-2">
               <span className="flex h-2 w-2 rounded-full bg-amber-500" />
               <span>Demo environment · Sample telemetry and synthetic microservices active</span>
             </div>
-            <span className="text-[11px] opacity-80">Read-only sample data</span>
+            <span className="text-[11px] font-semibold text-amber-950 dark:text-amber-100">Read-only sample data</span>
           </div>
         )}
 

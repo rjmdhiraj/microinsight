@@ -121,14 +121,22 @@
     - Automated Axe accessibility scan achieves 100% WCAG 2.1 AA compliance with 0 violations across Overview and Topology.
     - High-contrast color palette, accessible SVG interactive buttons, and WCAG 2.5.3 compliant accessible naming.
     - 1440x900 screenshots in light and dark mode saved in `docs/screenshots/step4/`.
-- **Frontend on Real APIs (`Task 9 - Step 5: Logs, Traces & Metrics Explorers + Step 4 Follow-Ups`) [done]**:
-  - **Step 4 Follow-Up Verification**:
-    - *Telemetry Stream & ARQ Worker Ingestion*: `infra/scripts/generate_30_service_topology.py` emits OTLP traces (`/v1/traces`), logs (`/v1/logs`), and metrics (`/v1/metrics`) with authenticated API key, enqueues `aggregate_dependencies_task` to the running ARQ worker container (`microinsight-worker`) via Redis, and queries real topology. Zero direct DB rollup writes.
-    - *Dynamic Topology Graph Engine*: `frontend/src/components/topology/layout.ts` computes topology layout dynamically from arbitrary graphs with bounded cycle breaking and isolated node placement. Vitest tests verify layout on multi-tier graphs, cyclic dependencies (`A -> B -> C -> A`), and orphan nodes.
-    - *Database Cleanup Table Audit*: Verified all 19 PostgreSQL tables in `tests/e2e_db_helper.py` exist in PostgreSQL `information_schema.tables` with zero missing tables.
-    - *Pytest Line Reporting Consistency*: Verified `pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returns 0 lines; all test lines print full file path.
-    - *Overview Availability & Downsampling*: Documented Availability SLA formula in accessible tooltip (`max(0, 100 - error_rate)`). Measured `/overview/series` downsampling: 24h uses 900s buckets (0.43 KB, 29 ms), 7d uses 3600s buckets (0.30 KB, 13 ms). Verified that an org whose telemetry stopped reporting > 15m ago displays "No recent data · Telemetry Inactive", never "healthy".
-    - *Demo Environment Notification Banner*: Visible banner rendered on demo org views (`[aria-label="Demo environment notification banner"]`).
+- **Frontend on Real APIs (`Task 9 - Step 5: Logs, Traces & Metrics Explorers + Step 5 Follow-Ups`) [done]**:
+  - **Step 5 Follow-Up Verification & Hardening**:
+    - *ClickHouse SQL, Read-Only User & Resource Limits*: Telemetry queries (`get_trace_tree`, `get_logs`, `get_metrics`) execute as read-only user `microinsight_app` with strictly enforced session limits: `max_execution_time=5`, `max_memory_usage=100_000_000`, `max_rows_to_read=1_000_000`. Heavy queries exceeding these thresholds trigger ClickHouse `DB::Exception` (codes 158/159), mapped to HTTP 400/504.
+    - *Strict 32-Hex Trace ID Semantic Validation*: Trace IDs in endpoints and query service are validated against `^[0-9a-fA-F]{32}$`. Malformed, path-traversal, or injection payloads are rejected upfront with HTTP 400.
+    - *Per-User Telemetry Rate Limiting*: Added `check_telemetry_rate_limit` dependency enforcing 60 requests/minute per authenticated user via Redis sliding window (`ratelimit:telemetry:{user_id}:{minute}`). Exceeding limits returns HTTP 429 with `Retry-After: 60`.
+    - *Ingest & Explorer Credential Redaction*: Ingestion pipeline redacts arbitrary attribute keys containing `authorization`, `cookie`, `set-cookie`, or `password` to `[REDACTED]`. Tested that sensitive credentials never leak into ClickHouse or explorer API responses.
+    - *Realistic 6-Hour Generator History & Overview Benchmark*: `infra/scripts/generate_30_service_topology.py` generates 36 discrete batches over 6 hours (10-minute intervals) with hundreds of requests per edge (360 requests/edge, 10,440 total RPC calls), realistic latency distributions, and heavy traffic on `api-gateway` (3,600+ requests).
+    - *Overview Benchmark (Downsampling & Latency)*:
+      - 24h Window: 24 points (step: 900s), payload: 3,170 bytes (3.10 KB), latency: 55.03 ms.
+      - 7d Window: 7 points (step: 3600s), payload: 960 bytes (0.94 KB), latency: 16.87 ms.
+    - *Playwright E2E Hardening*:
+      - XSS script payload inside log attributes renders strictly as plain text with zero script execution.
+      - Trace jump-through from Logs Explorer preserves the `time_range` query parameter into Trace Waterfall.
+      - Empty / nonexistent trace displays dedicated empty state ("No spans found for trace").
+      - Cross-tenant isolation: Member of an isolated organization cannot retrieve or view another organization's trace (0 spans returned).
+    - *Full Suite Verification*: All 101 backend pytest tests pass (`pytest -v -W error::ResourceWarning`), all 47 frontend Vitest tests pass, and all 32 Playwright E2E tests pass.
   - **Real Telemetry Endpoints & TelemetryQueryService**:
     - `GET /api/v1/telemetry/logs`: Filter by service, severity, query, trace_id, time range, cursor pagination, hard 500 row limit.
     - `GET /api/v1/telemetry/spans/{trace_id}`: Hierarchical span tree assembly, parent/child relationships, duration bars.

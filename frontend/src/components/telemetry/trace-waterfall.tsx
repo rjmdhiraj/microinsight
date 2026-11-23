@@ -18,22 +18,24 @@ import { TraceDetailResponse, SpanItem } from "@/types/api";
 
 interface TraceWaterfallProps {
   initialTraceId?: string;
+  initialTimeRange?: string;
   onNavigateToLogs?: (traceId: string, service?: string) => void;
 }
 
-export function TraceWaterfall({ initialTraceId, onNavigateToLogs }: TraceWaterfallProps) {
+export function TraceWaterfall({ initialTraceId, initialTimeRange, onNavigateToLogs }: TraceWaterfallProps) {
   const [traceIdInput, setTraceIdInput] = useState<string>(initialTraceId || "");
+  const [timeRange, setTimeRange] = useState<string>(initialTimeRange || "7d");
   const [traceData, setTraceData] = useState<TraceDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedSpanIds, setExpandedSpanIds] = useState<Set<string>>(new Set());
 
-  const fetchTrace = async (tid: string) => {
+  const fetchTrace = async (tid: string, tr: string = timeRange) => {
     if (!tid.trim()) return;
     setIsLoading(true);
     setError(null);
     try {
-      const res = await api.telemetry.getTrace(tid.trim(), { time_range: "7d" });
+      const res = await api.telemetry.getTrace(tid.trim(), { time_range: tr });
       setTraceData(res);
       // Auto-expand top level
       const topIds = new Set<string>();
@@ -50,13 +52,15 @@ export function TraceWaterfall({ initialTraceId, onNavigateToLogs }: TraceWaterf
   useEffect(() => {
     if (initialTraceId) {
       setTraceIdInput(initialTraceId);
-      fetchTrace(initialTraceId);
+      const effectiveTr = initialTimeRange || timeRange;
+      if (initialTimeRange) setTimeRange(initialTimeRange);
+      fetchTrace(initialTraceId, effectiveTr);
     }
-  }, [initialTraceId]);
+  }, [initialTraceId, initialTimeRange]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    fetchTrace(traceIdInput);
+    fetchTrace(traceIdInput, timeRange);
   };
 
   const toggleSpan = (spanId: string) => {
@@ -230,19 +234,33 @@ export function TraceWaterfall({ initialTraceId, onNavigateToLogs }: TraceWaterf
           </div>
         </div>
 
-        {/* Search Input */}
-        <form onSubmit={handleSubmit} className="flex gap-2">
-          <div className="relative flex-1">
+        {/* Search Input and Time Hint */}
+        <form onSubmit={handleSubmit} className="flex flex-wrap gap-2">
+          <div className="relative flex-1 min-w-[240px]">
             <Search className="absolute left-3 top-2.5 w-4 h-4 text-[var(--color-text-tertiary)]" />
             <input
               type="text"
               value={traceIdInput}
               onChange={(e) => setTraceIdInput(e.target.value)}
-              placeholder="Enter Trace ID (e.g. from incidents or logs)..."
+              placeholder="Enter Trace ID (32 hex characters)..."
               aria-label="Trace ID search input"
               className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-primary)] placeholder-[var(--color-text-tertiary)] focus:outline-hidden focus:border-[var(--accent)] font-mono"
             />
           </div>
+          <select
+            value={timeRange}
+            onChange={(e) => {
+              setTimeRange(e.target.value);
+              if (traceIdInput) fetchTrace(traceIdInput, e.target.value);
+            }}
+            aria-label="Filter by time range"
+            className="text-xs px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-primary)] focus:outline-hidden"
+          >
+            <option value="1h">Last 1 hour</option>
+            <option value="6h">Last 6 hours</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+          </select>
           <button
             type="submit"
             className="px-4 py-1.5 text-xs font-semibold rounded-xl bg-[var(--color-text-primary)] text-[var(--background)] hover:opacity-90 transition-opacity"

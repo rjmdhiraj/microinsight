@@ -178,4 +178,128 @@ test.describe("Step 5 Telemetry Explorers (Logs, Traces, Metrics) & UI Quality",
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "metrics-dark.png") });
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
   });
+
+  test("XSS payload inside a log attribute renders safely as plain text without script execution", async ({
+    page,
+  }) => {
+    await loginAsDemo(page);
+    let xssExecuted = false;
+    page.on("dialog", () => {
+      xssExecuted = true;
+    });
+
+    // Mock an intercepted log record with an XSS script payload in attributes
+    await page.route("**/api/v1/telemetry/logs*", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json.logs && json.logs.length > 0) {
+        json.logs[0].attributes = {
+          ...json.logs[0].attributes,
+          xss_test: '<img src=x onerror="window.__xss_fired=true">',
+          script_test: '<script>window.__xss_fired=true</script>',
+        };
+      }
+      await route.fulfill({ response, json });
+    });
+
+    await page.goto("/logs");
+    await page.waitForSelector('[role="region"][aria-label="Logs Explorer"]');
+
+    // Expand the first log row
+    const expandBtn = page.locator('button[aria-label*="log details"]').first();
+    await expandBtn.click();
+    await expect(page.locator("text=Attributes")).toBeVisible();
+
+    // Verify text renders strictly as plain text content in <pre>
+    const attrsPre = page.locator("pre").first();
+    await expect(attrsPre).toBeVisible();
+    await expect(attrsPre).toContainText('"xss_test": "<img src=x onerror=\\"window.__xss_fired=true\\">"');
+
+    // Confirm that the script never executed in page context
+    const windowXssFired = await page.evaluate(() => (window as any).__xss_fired);
+    expect(windowXssFired).toBeUndefined();
+    expect(xssExecuted).toBe(false);
+  });
+
+  test("trace jump-through from Logs Explorer keeps the time hint query parameter", async ({
+    page,
+  }) => {
+    await loginAsDemo(page);
+    await page.goto("/logs");
+    await page.waitForSelector('[role="region"][aria-label="Logs Explorer"]');
+
+    // Set time range filter to 24h
+    await page.selectOption('select[aria-label="Select log time window"]', "24h");
+
+    // Click trace jump button on the first log row
+    const traceBtn = page.locator('button[aria-label^="Jump to trace"]').first();
+    await expect(traceBtn).toBeVisible({ timeout: 10000 });
+    await traceBtn.click();
+
+    // Verify navigation preserves time_range parameter in URL
+    await page.waitForURL((url: URL) => url.pathname === "/traces" && url.searchParams.get("time_range") === "24h");
+    expect(page.url()).toContain("time_range=24h");
+
+    // Verify Trace Waterfall loaded with 24h active in selector
+    const timeRangeSelect = page.locator('select[aria-label="Filter by time range"]');
+    await expect(timeRangeSelect).toBeVisible();
+    await expect(timeRangeSelect).toHaveValue("24h");
+  });
+
+  test("empty or nonexistent trace displays empty state gracefully", async ({ page }) => {
+    await loginAsDemo(page);
+    await page.goto("/traces?trace_id=00000000000000000000000000000000");
+    await page.waitForSelector('[role="region"][aria-label="Trace Waterfall Explorer"]');
+
+    // Verify empty state is displayed
+    await expect(page.locator("text=No spans found for trace")).toBeVisible();
+    await expect(page.locator("text=Verify the trace ID or confirm that spans have been ingested")).toBeVisible();
+  });
+
+  test("Member of another organization cannot fetch or view this org's trace", async ({ page }) => {
+    // 1. Grab a real trace ID from Demo environment
+    await loginAsDemo(page);
+    await page.goto("/logs");
+    await page.waitForSelector('[role="region"][aria-label="Logs Explorer"]');
+    const traceBtn = page.locator('button[aria-label^="Jump to trace"]').first();
+    await expect(traceBtn).toBeVisible({ timeout: 10000 });
+    const ariaLabel = await traceBtn.getAttribute("aria-label");
+    const demoTraceId = ariaLabel?.replace("Jump to trace ", "").trim();
+    expect(demoTraceId).toBeTruthy();
+
+    // 2. Seed a separate isolated organization with a new user
+    const otherOrgSlug = `iso-test-${Date.now()}`;
+    const otherMemberEmail = `iso_member_${Date.now()}@example.com`;
+    const otherPwd = "TestMemberPass123!";
+    const seed = testDb.seedTestOrg({
+      orgName: "Isolated Other Org",
+      orgSlug: otherOrgSlug,
+      ownerEmail: `iso_owner_${Date.now()}@example.com`,
+      ownerPwd: otherPwd,
+      memberEmail: otherMemberEmail,
+      memberPwd: otherPwd,
+    });
+    expect(seed?.status).toBe("ok");
+
+    try {
+      // 3. Log in as Member of the other organization
+      await page.goto("/login");
+      await page.fill('input[type="email"]', otherMemberEmail);
+      await page.fill('input[type="password"]', otherPwd);
+      await page.click('button[type="submit"]');
+      await page.waitForURL((url: URL) => url.pathname === "/" || url.pathname === "/incidents");
+
+      // 4. Attempt to load Demo org's trace ID
+      await page.goto(`/traces?trace_id=${demoTraceId}`);
+      await page.waitForSelector('[role="region"][aria-label="Trace Waterfall Explorer"]');
+
+      // 5. Tenant isolation verifies 0 spans returned, shows empty state
+      await expect(page.locator("text=No spans found for trace")).toBeVisible();
+      await expect(page.locator("text=Total Duration")).not.toBeVisible();
+    } finally {
+      if (seed?.org_id) {
+        testDb.cleanupById(seed.org_id, [seed.owner_id, seed.member_id]);
+      }
+    }
+  });
 });

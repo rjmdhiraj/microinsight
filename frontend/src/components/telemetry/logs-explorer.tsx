@@ -18,7 +18,7 @@ import { LogItem } from "@/types/api";
 
 interface LogsExplorerProps {
   initialTraceId?: string;
-  onNavigateToTrace?: (traceId: string) => void;
+  onNavigateToTrace?: (traceId: string, timeRange?: string) => void;
 }
 
 export function LogsExplorer({ initialTraceId, onNavigateToTrace }: LogsExplorerProps) {
@@ -272,7 +272,7 @@ export function LogsExplorer({ initialTraceId, onNavigateToTrace }: LogsExplorer
                     {/* Trace jump button */}
                     {log.trace_id && onNavigateToTrace && (
                       <button
-                        onClick={() => onNavigateToTrace(log.trace_id!)}
+                        onClick={() => onNavigateToTrace(log.trace_id!, timeRange)}
                         aria-label={`Jump to trace ${log.trace_id}`}
                         className="flex items-center gap-1 px-2 py-1 text-[11px] font-sans font-medium rounded-lg border border-[var(--border)] hover:bg-[var(--surface-raised)] text-[var(--accent)] shrink-0 transition-colors"
                       >

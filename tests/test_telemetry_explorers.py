@@ -178,7 +178,7 @@ async def test_cross_tenant_isolation_telemetry_explorers():
     ts_str = now.strftime("%Y-%m-%d %H:%M:%S")
 
     # 1. Insert telemetry for Tenant A
-    trace_id_a = f"trace_{uuid.uuid4().hex[:16]}"
+    trace_id_a = uuid.uuid4().hex
     insert_logs([
         {
             "org_id": tenant_a,
@@ -217,44 +217,40 @@ async def test_cross_tenant_isolation_telemetry_explorers():
     token_b = await create_test_session(tenant_b)
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        cookies = {"session_token": token_b}
-
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token_b}) as client:
         # Query Logs as Tenant B
-        res_logs = await client.get("/api/v1/telemetry/logs?time_range=1h", cookies=cookies)
+        res_logs = await client.get("/api/v1/telemetry/logs?time_range=1h")
         assert res_logs.status_code == 200
         logs_data = res_logs.json()
         assert len(logs_data["logs"]) == 0
 
         # Query Trace Tree as Tenant B for Tenant A's trace_id
-        res_trace = await client.get(f"/api/v1/telemetry/spans/{trace_id_a}?time_range=1h", cookies=cookies)
+        res_trace = await client.get(f"/api/v1/telemetry/spans/{trace_id_a}?time_range=1h")
         assert res_trace.status_code == 200
         trace_data = res_trace.json()
         assert trace_data["span_count"] == 0
         assert len(trace_data["spans"]) == 0
 
         # Query Metrics as Tenant B
-        res_metrics = await client.get("/api/v1/telemetry/metrics?time_range=1h", cookies=cookies)
+        res_metrics = await client.get("/api/v1/telemetry/metrics?time_range=1h")
         assert res_metrics.status_code == 200
         metrics_data = res_metrics.json()
         assert len(metrics_data["metrics"]) == 0
 
     # 3. Authenticate as Tenant A and confirm Tenant A can see its own telemetry
     token_a = await create_test_session(tenant_a)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        cookies = {"session_token": token_a}
-
-        res_logs_a = await client.get("/api/v1/telemetry/logs?time_range=1h", cookies=cookies)
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token_a}) as client:
+        res_logs_a = await client.get("/api/v1/telemetry/logs?time_range=1h")
         assert res_logs_a.status_code == 200
         assert len(res_logs_a.json()["logs"]) >= 1
         assert res_logs_a.json()["logs"][0]["service_name"] == "tenant-a-service"
 
-        res_trace_a = await client.get(f"/api/v1/telemetry/spans/{trace_id_a}?time_range=1h", cookies=cookies)
+        res_trace_a = await client.get(f"/api/v1/telemetry/spans/{trace_id_a}?time_range=1h")
         assert res_trace_a.status_code == 200
         assert res_trace_a.json()["span_count"] >= 1
         assert res_trace_a.json()["root_service"] == "tenant-a-service"
 
-        res_metrics_a = await client.get("/api/v1/telemetry/metrics?time_range=1h", cookies=cookies)
+        res_metrics_a = await client.get("/api/v1/telemetry/metrics?time_range=1h")
         assert res_metrics_a.status_code == 200
         assert len(res_metrics_a.json()["metrics"]) >= 1
 
@@ -278,33 +274,28 @@ async def test_sql_injection_payloads_in_all_filters():
     ]
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        cookies = {"session_token": token}
-
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token}) as client:
         for payload in sqli_payloads:
-            # 1. Logs filters
+            # 1. Logs filters (safe parameterized query, non-matching trace_id skipped here)
             res = await client.get(
                 "/api/v1/telemetry/logs",
-                params={"service": payload, "severity": payload, "query": payload, "trace_id": payload},
-                cookies=cookies,
+                params={"service": payload, "severity": payload, "query": payload},
             )
             assert res.status_code == 200, f"SQLi failed in logs: {payload}"
             assert "logs" in res.json()
 
-            # 2. Trace tree filter
+            # 2. Trace tree filter: non-hex payload is rejected with 400 before DB scan
             res_trace = await client.get(
                 f"/api/v1/telemetry/spans/{payload}",
                 params={"time_range": "1h"},
-                cookies=cookies,
             )
-            assert res_trace.status_code == 200, f"SQLi failed in trace: {payload}"
-            assert res_trace.json()["span_count"] == 0
+            assert res_trace.status_code == 400, f"Expected 400 for malformed trace ID: {payload}"
+            assert "trace_id" in res_trace.json()["detail"].lower()
 
             # 3. Metrics filters
             res_metrics = await client.get(
                 "/api/v1/telemetry/metrics",
                 params={"service": payload, "metric_name": payload, "time_range": "1h"},
-                cookies=cookies,
             )
             assert res_metrics.status_code == 200, f"SQLi failed in metrics: {payload}"
             assert "metrics" in res_metrics.json()
@@ -323,23 +314,19 @@ async def test_oversized_time_range_rejected():
     end_curr = now.isoformat()
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        cookies = {"session_token": token}
-
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token}) as client:
         # 1. Logs > 30d
         res_logs = await client.get(
             "/api/v1/telemetry/logs",
             params={"start_time": start_oversized, "end_time": end_curr},
-            cookies=cookies,
         )
         assert res_logs.status_code == 400
         assert "30-day" in res_logs.json()["detail"]
 
         # 2. Trace Tree > 30d
         res_trace = await client.get(
-            "/api/v1/telemetry/spans/test_trace_123",
+            "/api/v1/telemetry/spans/0123456789abcdef0123456789abcdef",
             params={"start_time": start_oversized, "end_time": end_curr},
-            cookies=cookies,
         )
         assert res_trace.status_code == 400
         assert "30-day" in res_trace.json()["detail"]
@@ -348,7 +335,6 @@ async def test_oversized_time_range_rejected():
         res_metrics = await client.get(
             "/api/v1/telemetry/metrics",
             params={"start_time": start_oversized, "end_time": end_curr},
-            cookies=cookies,
         )
         assert res_metrics.status_code == 400
         assert "30-day" in res_metrics.json()["detail"]
@@ -378,14 +364,11 @@ async def test_logs_pagination_correctness():
     insert_logs(log_rows)
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        cookies = {"session_token": token}
-
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token}) as client:
         # Page 1: limit 2
         res1 = await client.get(
             "/api/v1/telemetry/logs",
             params={"service": "pagination-svc", "limit": 2},
-            cookies=cookies,
         )
         assert res1.status_code == 200
         data1 = res1.json()
@@ -397,7 +380,6 @@ async def test_logs_pagination_correctness():
         res2 = await client.get(
             "/api/v1/telemetry/logs",
             params={"service": "pagination-svc", "limit": 2, "cursor": data1["next_cursor"]},
-            cookies=cookies,
         )
         assert res2.status_code == 200
         data2 = res2.json()
@@ -417,7 +399,7 @@ async def test_trace_tree_hierarchy_assembly():
     """
     org_id = str(uuid.uuid4())
     token = await create_test_session(org_id)
-    trace_id = f"trace_{uuid.uuid4().hex[:16]}"
+    trace_id = uuid.uuid4().hex
     now = datetime.now(timezone.utc)
     ts_str = now.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -460,9 +442,8 @@ async def test_trace_tree_hierarchy_assembly():
     insert_spans(spans)
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        cookies = {"session_token": token}
-        res = await client.get(f"/api/v1/telemetry/spans/{trace_id}?time_range=1h", cookies=cookies)
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token}) as client:
+        res = await client.get(f"/api/v1/telemetry/spans/{trace_id}?time_range=1h")
         assert res.status_code == 200
         data = res.json()
         assert data["trace_id"] == trace_id
@@ -478,3 +459,168 @@ async def test_trace_tree_hierarchy_assembly():
         grandchild = client_child["children"][0]
         assert grandchild["span_id"] == "span_server_exec"
         assert grandchild["service_name"] == "payment-backend"
+
+
+@pytest.mark.asyncio
+async def test_trace_id_validation_malformed_returns_400():
+    """
+    Validates that any non-32-hex trace ID is rejected upfront with HTTP 400
+    on both /api/v1/telemetry/spans/{trace_id} and /api/v1/telemetry/logs?trace_id={trace_id}.
+    """
+    import urllib.parse
+    org_id = str(uuid.uuid4())
+    token = await create_test_session(org_id)
+
+    malformed_trace_ids = [
+        "short",
+        "12345",
+        "xyz_not_hex_0123456789abcdef0123",
+        "0123456789abcdef0123456789abcdef0",  # 33 chars
+        "0123456789abcdef0123456789abcde",   # 31 chars
+        "..etc.passwd",
+        "' OR 1=1 --",
+        "span; DROP TABLE otel_spans;",
+    ]
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token}) as client:
+        for malformed in malformed_trace_ids:
+            # 1. Spans trace tree (URL-encoded path param)
+            encoded = urllib.parse.quote(malformed, safe="")
+            res_trace = await client.get(f"/api/v1/telemetry/spans/{encoded}")
+            assert res_trace.status_code == 400, f"Expected 400 for trace ID '{malformed}'"
+            assert "must be 32 hexadecimal characters" in res_trace.json()["detail"]
+
+            # 2. Logs trace_id filter
+            res_logs = await client.get("/api/v1/telemetry/logs", params={"trace_id": malformed})
+            assert res_logs.status_code == 400, f"Expected 400 for log trace_id '{malformed}'"
+            assert "must be 32 hexadecimal characters" in res_logs.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_query_limits_enforced():
+    """
+    Validates that queries exceeding max_rows_to_read or max_execution_time limits
+    are stopped by ClickHouse read-only user limits (DB::Exception code 158 / 159).
+    """
+    from app.query.telemetry import telemetry_query_service
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    # 1. max_rows_to_read limit
+    client_limited_rows = telemetry_query_service._get_client(extra_settings={"max_rows_to_read": 10})
+    with pytest.raises(DatabaseError) as exc_info_rows:
+        client_limited_rows.query("SELECT number FROM numbers(100)")
+    client_limited_rows.close()
+    assert "TOO_MANY_ROWS" in str(exc_info_rows.value) or "158" in str(exc_info_rows.value)
+
+    # 2. max_execution_time limit
+    client_limited_time = telemetry_query_service._get_client(extra_settings={"max_execution_time": 1})
+    with pytest.raises(DatabaseError) as exc_info_time:
+        client_limited_time.query("SELECT sleep(2)")
+    client_limited_time.close()
+    assert "TIMEOUT_EXCEEDED" in str(exc_info_time.value) or "159" in str(exc_info_time.value)
+
+
+@pytest.mark.asyncio
+async def test_telemetry_rate_limiting_per_user():
+    """
+    Validates per-user rate limiting on analytical telemetry endpoints:
+    - 60 requests per minute allowed
+    - 61st request rejected with HTTP 429 and 'Retry-After: 60'
+    - Another user is not impacted (per-user scoping)
+    """
+    org_id_1 = str(uuid.uuid4())
+    org_id_2 = str(uuid.uuid4())
+    token_1 = await create_test_session(org_id_1)
+    token_2 = await create_test_session(org_id_2)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token_1}) as client_1, \
+               AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token_2}) as client_2:
+        # User 1 issues 60 requests -> all 200 OK
+        for _ in range(60):
+            res = await client_1.get("/api/v1/telemetry/logs?time_range=1h")
+            assert res.status_code == 200
+
+        # User 1 issues 61st request -> HTTP 429
+        res_blocked = await client_1.get("/api/v1/telemetry/logs?time_range=1h")
+        assert res_blocked.status_code == 429
+        assert res_blocked.headers.get("retry-after") == "60"
+        assert "rate limit exceeded" in res_blocked.json()["detail"].lower()
+
+        # User 2 makes a request -> 200 OK (not throttled by User 1's usage)
+        res_user2 = await client_2.get("/api/v1/telemetry/logs?time_range=1h")
+        assert res_user2.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_attribute_redaction_at_ingest_and_log_explorer():
+    """
+    Validates that arbitrary attribute keys containing authorization, cookie, set-cookie,
+    or password are redacted to [REDACTED] at ingestion, and the log explorer endpoint
+    never exposes sensitive credentials.
+    """
+    from app.ingest.redaction import redact_and_truncate_attributes
+
+    raw_attributes = {
+        "http.authorization": "Bearer super_secret_token_12345",
+        "auth.cookie": "session_id=abcdef123456",
+        "response.set-cookie": "remember_token=xyz987",
+        "user.password": "P@ssw0rd1234!",
+        "custom_password_field": "SuperSecret!",
+        "service.name": "payment-auth-gateway",
+        "environment": "production",
+    }
+
+    # 1. Pipeline redaction function verification
+    cleaned = redact_and_truncate_attributes(raw_attributes)
+    assert cleaned["http.authorization"] == "[REDACTED]"
+    assert cleaned["auth.cookie"] == "[REDACTED]"
+    assert cleaned["response.set-cookie"] == "[REDACTED]"
+    assert cleaned["user.password"] == "[REDACTED]"
+    assert cleaned["custom_password_field"] == "[REDACTED]"
+    assert cleaned["service.name"] == "payment-auth-gateway"
+    assert cleaned["environment"] == "production"
+
+    # 2. Ingest into ClickHouse otel_logs and verify via API endpoint
+    org_id = str(uuid.uuid4())
+    token = await create_test_session(org_id)
+    now = datetime.now(timezone.utc)
+    ts_str = now.strftime("%Y-%m-%d %H:%M:%S")
+
+    insert_logs([
+        {
+            "org_id": org_id,
+            "timestamp": ts_str,
+            "service_name": "redaction-test-service",
+            "severity_number": 9,
+            "severity_text": "INFO",
+            "body": "User login attempt with credentials",
+            "attributes": cleaned,
+        }
+    ])
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test", cookies={"session_token": token}) as client:
+        res = await client.get("/api/v1/telemetry/logs?service=redaction-test-service")
+        assert res.status_code == 200
+        logs = res.json()["logs"]
+        assert len(logs) >= 1
+        log_attrs = logs[0]["attributes"]
+        assert log_attrs["http.authorization"] == "[REDACTED]"
+        assert log_attrs["auth.cookie"] == "[REDACTED]"
+        assert log_attrs["response.set-cookie"] == "[REDACTED]"
+        assert log_attrs["user.password"] == "[REDACTED]"
+        assert log_attrs["custom_password_field"] == "[REDACTED]"
+        assert log_attrs["service.name"] == "payment-auth-gateway"
+        # Confirm no plaintext sensitive values leaked
+        raw_values = [
+            "Bearer super_secret_token_12345",
+            "session_id=abcdef123456",
+            "remember_token=xyz987",
+            "P@ssw0rd1234!",
+            "SuperSecret!",
+        ]
+        for val in raw_values:
+            assert val not in str(log_attrs)
+

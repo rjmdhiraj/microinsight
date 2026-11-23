@@ -1,8 +1,11 @@
+import time
 from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException, status
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 from app.api.auth import get_current_session, AuthenticatedSession
+from app.ingest.auth import get_redis_client
 from app.query.telemetry import telemetry_query_service
 from app.schemas.telemetry import (
     LogListResponse,
@@ -11,6 +14,32 @@ from app.schemas.telemetry import (
 )
 
 router = APIRouter(prefix="/telemetry", tags=["Telemetry Explorers"])
+
+
+async def check_telemetry_rate_limit(
+    session: AuthenticatedSession = Depends(get_current_session),
+) -> AuthenticatedSession:
+    """
+    Enforces per-user rate limit on analytical telemetry endpoints (60 requests per minute).
+    Returns HTTP 429 with 'Retry-After: 60' when limit is exceeded.
+    """
+    redis = await get_redis_client()
+    current_minute = int(time.time() // 60)
+    cache_key = f"ratelimit:telemetry:{session.user_id}:{current_minute}"
+
+    pipe = redis.pipeline()
+    pipe.incr(cache_key)
+    pipe.expire(cache_key, 65)
+    results = await pipe.execute()
+
+    count = results[0]
+    if count > 60:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Telemetry query rate limit exceeded (60 req/min). Please try again shortly.",
+            headers={"Retry-After": "60"},
+        )
+    return session
 
 
 @router.get(
@@ -28,7 +57,7 @@ async def get_telemetry_logs(
     trace_id: Optional[str] = Query(None, description="Filter by correlated trace ID"),
     cursor: Optional[str] = Query(None, description="Pagination cursor / offset"),
     limit: int = Query(50, ge=1, le=500, description="Page limit (max 500)"),
-    session: AuthenticatedSession = Depends(get_current_session),
+    session: AuthenticatedSession = Depends(check_telemetry_rate_limit),
 ):
     """
     Queries ClickHouse otel_logs with mandatory tenant isolation, parameterized filters,
@@ -53,6 +82,13 @@ async def get_telemetry_logs(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except DatabaseError as e:
+        err_msg = str(e)
+        if "TIMEOUT_EXCEEDED" in err_msg:
+            raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Query execution timeout limit exceeded")
+        if "TOO_MANY_ROWS" in err_msg or "MEMORY_LIMIT_EXCEEDED" in err_msg:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Query exceeded resource limits: {err_msg}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Database query error")
 
 
 @router.get(
@@ -65,7 +101,7 @@ async def get_trace_tree(
     time_range: str = Query("7d", description="Time range hint to prevent unbounded scans (max 30d)"),
     start_time: Optional[str] = Query(None, description="Explicit ISO 8601 window start"),
     end_time: Optional[str] = Query(None, description="Explicit ISO 8601 window end"),
-    session: AuthenticatedSession = Depends(get_current_session),
+    session: AuthenticatedSession = Depends(check_telemetry_rate_limit),
 ):
     """
     Returns full span waterfall and hierarchy for the requested trace ID.
@@ -84,6 +120,13 @@ async def get_trace_tree(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except DatabaseError as e:
+        err_msg = str(e)
+        if "TIMEOUT_EXCEEDED" in err_msg:
+            raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Query execution timeout limit exceeded")
+        if "TOO_MANY_ROWS" in err_msg or "MEMORY_LIMIT_EXCEEDED" in err_msg:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Query exceeded resource limits: {err_msg}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Database query error")
 
 
 @router.get(
@@ -98,7 +141,7 @@ async def get_telemetry_metrics(
     start_time: Optional[str] = Query(None, description="Explicit ISO 8601 window start"),
     end_time: Optional[str] = Query(None, description="Explicit ISO 8601 window end"),
     step_seconds: Optional[int] = Query(None, description="Custom downsampling interval in seconds"),
-    session: AuthenticatedSession = Depends(get_current_session),
+    session: AuthenticatedSession = Depends(check_telemetry_rate_limit),
 ):
     """
     Queries ClickHouse otel_metrics with automatic downsampling and strict org scoping.
@@ -118,3 +161,10 @@ async def get_telemetry_metrics(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except DatabaseError as e:
+        err_msg = str(e)
+        if "TIMEOUT_EXCEEDED" in err_msg:
+            raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Query execution timeout limit exceeded")
+        if "TOO_MANY_ROWS" in err_msg or "MEMORY_LIMIT_EXCEEDED" in err_msg:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Query exceeded resource limits: {err_msg}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Database query error")

@@ -9,7 +9,9 @@ export default function LogsPage() {
   return (
     <AppShell>
       <LogsExplorer
-        onNavigateToTrace={(tid) => router.push(`/traces?trace_id=${encodeURIComponent(tid)}`)}
+        onNavigateToTrace={(tid, tr) =>
+          router.push(`/traces?trace_id=${encodeURIComponent(tid)}${tr ? `&time_range=${encodeURIComponent(tr)}` : ""}`)
+        }
       />
     </AppShell>
   );
