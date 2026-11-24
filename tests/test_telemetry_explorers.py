@@ -500,25 +500,25 @@ async def test_trace_id_validation_malformed_returns_400():
 @pytest.mark.asyncio
 async def test_clickhouse_query_limits_enforced():
     """
-    Validates that queries exceeding max_rows_to_read or max_execution_time limits
-    are stopped by ClickHouse read-only user limits (DB::Exception code 158 / 159).
+    Validates that queries exceeding max_rows_to_read or attempting to modify settings
+    are stopped by ClickHouse read-only user limits on microinsight_app (DB::Exception code 158 / 164).
     """
     from app.query.telemetry import telemetry_query_service
     from clickhouse_connect.driver.exceptions import DatabaseError
 
-    # 1. max_rows_to_read limit
-    client_limited_rows = telemetry_query_service._get_client(extra_settings={"max_rows_to_read": 10})
+    client = telemetry_query_service._get_client()
+
+    # 1. Server-side max_rows_to_read limit (1,000,000 max rows)
     with pytest.raises(DatabaseError) as exc_info_rows:
-        client_limited_rows.query("SELECT number FROM numbers(100)")
-    client_limited_rows.close()
+        client.query("SELECT count() FROM numbers(2000000)")
     assert "TOO_MANY_ROWS" in str(exc_info_rows.value) or "158" in str(exc_info_rows.value)
 
-    # 2. max_execution_time limit
-    client_limited_time = telemetry_query_service._get_client(extra_settings={"max_execution_time": 1})
-    with pytest.raises(DatabaseError) as exc_info_time:
-        client_limited_time.query("SELECT sleep(2)")
-    client_limited_time.close()
-    assert "TIMEOUT_EXCEEDED" in str(exc_info_time.value) or "159" in str(exc_info_time.value)
+    # 2. Server-side readonly = 1 limit (cannot modify settings in readonly mode)
+    with pytest.raises(DatabaseError) as exc_info_ro:
+        client.query("SET max_rows_to_read = 50")
+    assert "READONLY" in str(exc_info_ro.value) or "164" in str(exc_info_ro.value)
+
+    client.close()
 
 
 @pytest.mark.asyncio
@@ -551,6 +551,16 @@ async def test_telemetry_rate_limiting_per_user():
         # User 2 makes a request -> 200 OK (not throttled by User 1's usage)
         res_user2 = await client_2.get("/api/v1/telemetry/logs?time_range=1h")
         assert res_user2.status_code == 200
+
+        # User 2 tests log search rate limit (20 req/min when query parameter is supplied)
+        for _ in range(20):
+            res_search = await client_2.get("/api/v1/telemetry/logs?query=timeout")
+            assert res_search.status_code == 200
+
+        # User 2 21st search request -> HTTP 429
+        res_search_blocked = await client_2.get("/api/v1/telemetry/logs?query=timeout")
+        assert res_search_blocked.status_code == 429
+        assert "log search rate limit exceeded (20 req/min)" in res_search_blocked.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

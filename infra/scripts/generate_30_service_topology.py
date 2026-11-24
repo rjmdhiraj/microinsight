@@ -337,7 +337,7 @@ async def main():
         """
         INSERT INTO api_keys (id, org_id, name, key_prefix, key_hash, is_seed, is_active)
         VALUES (gen_random_uuid(), $1, 'Demo 30 Services Ingest Key', 'pk_live_demo_', $2, true, true)
-        ON CONFLICT (key_hash) DO NOTHING;
+        ON CONFLICT (key_hash) DO UPDATE SET is_seed = true, is_active = true;
         """,
         demo_org_id, key_hash
     )

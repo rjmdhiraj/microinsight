@@ -216,10 +216,15 @@ export function MetricsExplorer() {
       {error && (
         <div
           role="alert"
-          className="p-4 rounded-2xl border border-rose-500/20 bg-rose-500/10 text-xs text-rose-800 dark:text-rose-300 flex items-center gap-2"
+          className="p-4 rounded-2xl border border-rose-500/20 bg-rose-500/10 text-xs text-rose-800 dark:text-rose-300 flex items-start gap-2.5"
         >
-          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-          <span>{error}</span>
+          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <span className="font-medium">{error}</span>
+            <p className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
+              Query limit hit: please narrow the time range to reduce the query scan volume.
+            </p>
+          </div>
         </div>
       )}
 

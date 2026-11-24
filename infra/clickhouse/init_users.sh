@@ -12,7 +12,10 @@ clickhouse-client -n <<-EOSQL
     GRANT INSERT ON microinsight_telemetry.otel_logs TO microinsight_ingest;
     GRANT INSERT ON microinsight_telemetry.otel_metrics TO microinsight_ingest;
 
-    CREATE USER IF NOT EXISTS microinsight_app IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_APP_PASSWORD}';
+    CREATE USER IF NOT EXISTS microinsight_app IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_APP_PASSWORD}'
+        SETTINGS readonly = 1, max_execution_time = 5, max_memory_usage = 100000000, max_rows_to_read = 1000000, max_concurrent_queries_for_user = 10;
+    ALTER USER microinsight_app
+        SETTINGS readonly = 1, max_execution_time = 5, max_memory_usage = 100000000, max_rows_to_read = 1000000, max_concurrent_queries_for_user = 10;
     GRANT SELECT ON microinsight_telemetry.* TO microinsight_app;
 
     CREATE USER IF NOT EXISTS microinsight_worker IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_WORKER_PASSWORD}';

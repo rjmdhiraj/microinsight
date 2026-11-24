@@ -17,15 +17,21 @@ router = APIRouter(prefix="/telemetry", tags=["Telemetry Explorers"])
 
 
 async def check_telemetry_rate_limit(
+    query: Optional[str] = Query(None),
     session: AuthenticatedSession = Depends(get_current_session),
 ) -> AuthenticatedSession:
     """
-    Enforces per-user rate limit on analytical telemetry endpoints (60 requests per minute).
+    Enforces per-user rate limit on analytical telemetry endpoints:
+    - 20 requests per minute for full-text log searches (query parameter supplied).
+    - 60 requests per minute for general telemetry queries.
     Returns HTTP 429 with 'Retry-After: 60' when limit is exceeded.
     """
     redis = await get_redis_client()
     current_minute = int(time.time() // 60)
-    cache_key = f"ratelimit:telemetry:{session.user_id}:{current_minute}"
+    is_search = bool(query and query.strip())
+    limit = 20 if is_search else 60
+    scope = "search" if is_search else "general"
+    cache_key = f"ratelimit:telemetry:{scope}:{session.user_id}:{current_minute}"
 
     pipe = redis.pipeline()
     pipe.incr(cache_key)
@@ -33,10 +39,11 @@ async def check_telemetry_rate_limit(
     results = await pipe.execute()
 
     count = results[0]
-    if count > 60:
+    if count > limit:
+        action_name = "Log search" if is_search else "Telemetry query"
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Telemetry query rate limit exceeded (60 req/min). Please try again shortly.",
+            detail=f"{action_name} rate limit exceeded ({limit} req/min). Please try again shortly.",
             headers={"Retry-After": "60"},
         )
     return session
@@ -85,9 +92,15 @@ async def get_telemetry_logs(
     except DatabaseError as e:
         err_msg = str(e)
         if "TIMEOUT_EXCEEDED" in err_msg:
-            raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Query execution timeout limit exceeded")
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Query execution timeout limit exceeded. Please narrow the time range and try again.",
+            )
         if "TOO_MANY_ROWS" in err_msg or "MEMORY_LIMIT_EXCEEDED" in err_msg:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Query exceeded resource limits: {err_msg}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Query exceeded resource limits (too many rows or memory). Please narrow the time range and try again. {err_msg}",
+            )
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Database query error")
 
 
@@ -123,9 +136,15 @@ async def get_trace_tree(
     except DatabaseError as e:
         err_msg = str(e)
         if "TIMEOUT_EXCEEDED" in err_msg:
-            raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Query execution timeout limit exceeded")
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Query execution timeout limit exceeded. Please narrow the time range and try again.",
+            )
         if "TOO_MANY_ROWS" in err_msg or "MEMORY_LIMIT_EXCEEDED" in err_msg:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Query exceeded resource limits: {err_msg}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Query exceeded resource limits (too many rows or memory). Please narrow the time range and try again. {err_msg}",
+            )
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Database query error")
 
 
@@ -164,7 +183,13 @@ async def get_telemetry_metrics(
     except DatabaseError as e:
         err_msg = str(e)
         if "TIMEOUT_EXCEEDED" in err_msg:
-            raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Query execution timeout limit exceeded")
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Query execution timeout limit exceeded. Please narrow the time range and try again.",
+            )
         if "TOO_MANY_ROWS" in err_msg or "MEMORY_LIMIT_EXCEEDED" in err_msg:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Query exceeded resource limits: {err_msg}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Query exceeded resource limits (too many rows or memory). Please narrow the time range and try again. {err_msg}",
+            )
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Database query error")

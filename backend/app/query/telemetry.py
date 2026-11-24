@@ -63,22 +63,13 @@ class TelemetryQueryService:
         self.password = settings.CLICKHOUSE_PASSWORD
         self.database = settings.CLICKHOUSE_DB if settings.CLICKHOUSE_DB != "default" else "microinsight_telemetry"
 
-    def _get_client(self, extra_settings: Optional[dict] = None) -> clickhouse_connect.driver.Client:
-        query_settings = {
-            "readonly": 1,
-            "max_execution_time": 5,
-            "max_memory_usage": 100_000_000,
-            "max_rows_to_read": 1_000_000,
-        }
-        if extra_settings:
-            query_settings.update(extra_settings)
+    def _get_client(self) -> clickhouse_connect.driver.Client:
         return clickhouse_connect.get_client(
             host=self.host,
             port=self.port,
             username=self.user,
             password=self.password,
             database=self.database,
-            settings=query_settings,
         )
 
     def get_topology(
