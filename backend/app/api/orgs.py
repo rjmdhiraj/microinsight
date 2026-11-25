@@ -1,7 +1,7 @@
 import logging
 import uuid
-from typing import Optional
-from fastapi import APIRouter, HTTPException, status, Depends
+from typing import Optional, List
+from fastapi import APIRouter, HTTPException, status, Depends, Query
 import clickhouse_connect
 
 from app.config import settings
@@ -109,6 +109,59 @@ async def list_members(session: AuthenticatedSession = Depends(get_current_sessi
             joined_at=r["joined_at"].isoformat(),
         ))
     return OrgMemberListResponse(members=items)
+
+
+@router.delete("/members/{user_id}")
+async def remove_member(
+    user_id: str,
+    session: AuthenticatedSession = Depends(require_owner_session)
+):
+    """Removes a member from the organization (Owner-only). Prevents removing the last owner."""
+    try:
+        target_uuid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+    async with tenant_transaction(session.org_id) as conn:
+        # Check target member existence & role
+        target_member = await conn.fetchrow(
+            "SELECT role FROM organization_members WHERE org_id = $1 AND user_id = $2;",
+            uuid.UUID(session.org_id), target_uuid
+        )
+        if not target_member:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+
+        if target_member["role"] == "Owner":
+            owner_count = await conn.fetchval(
+                "SELECT count(*) FROM organization_members WHERE org_id = $1 AND role = 'Owner';",
+                uuid.UUID(session.org_id)
+            )
+            if owner_count <= 1:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot remove the last owner of an organization"
+                )
+
+        await conn.execute(
+            "DELETE FROM organization_members WHERE org_id = $1 AND user_id = $2;",
+            uuid.UUID(session.org_id), target_uuid
+        )
+
+    # Invalidate session cache for the removed user
+    try:
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            s_rows = await conn.fetch(
+                "SELECT session_token_hash FROM sessions WHERE user_id = $1 AND org_id = $2;",
+                target_uuid, uuid.UUID(session.org_id)
+            )
+        redis = await get_redis_client()
+        for s in s_rows:
+            await redis.delete(f"session:{s['session_token_hash']}")
+    except Exception as e:
+        logger.warning(f"Could not purge sessions for removed member {target_uuid}: {e}")
+
+    return {"status": "ok", "message": "Member removed successfully"}
 
 
 @router.get("/invites", response_model=InviteListResponse)
@@ -252,8 +305,62 @@ onboarding_router = APIRouter(prefix="/api/v1/onboarding", tags=["Onboarding"])
 
 
 @onboarding_router.get("/ingestion-check", response_model=IngestionCheckResponse)
-async def check_ingestion(session: AuthenticatedSession = Depends(get_current_session)):
-    """Polls ingestion status to detect incoming telemetry for the active organization."""
+async def check_ingestion(
+    key_id: Optional[str] = Query(None),
+    session: AuthenticatedSession = Depends(get_current_session)
+):
+    """
+    Polls live ingestion status to detect incoming telemetry for the active organization.
+    Returns distinct states:
+    - wrong_key: Inactive, revoked, or mismatched API key used
+    - no_data_yet: No spans, metrics, or logs received yet
+    - data_without_service_name: Telemetry received without service.name ('unknown_service')
+    - data_without_trace_links: Spans received without trace correlation (no parent span links)
+    - success: Fully correlated telemetry with discovered service list
+    """
+    # 1. Check explicit key validation if key_id provided
+    if key_id:
+        try:
+            k_uuid = uuid.UUID(key_id)
+            pool = await get_pg_pool()
+            async with pool.acquire() as conn:
+                k_row = await conn.fetchrow(
+                    "SELECT is_active FROM api_keys WHERE id = $1 AND org_id = $2;",
+                    k_uuid, uuid.UUID(session.org_id)
+                )
+            if not k_row or not k_row["is_active"]:
+                return IngestionCheckResponse(
+                    status="wrong_key",
+                    message="Authentication failed: invalid, inactive, or revoked API key.",
+                    services=[],
+                    has_ingested_spans=False,
+                    has_ingested_metrics=False,
+                    has_ingested_logs=False,
+                )
+        except ValueError:
+            return IngestionCheckResponse(
+                status="wrong_key",
+                message="Authentication failed: invalid API key format.",
+                services=[],
+                has_ingested_spans=False,
+                has_ingested_metrics=False,
+                has_ingested_logs=False,
+            )
+
+    # 2. Check Redis for recent failed ingestion attempt flag
+    redis = await get_redis_client()
+    wrong_key_flag = await redis.get(f"ingest:wrong_key:{session.org_id}")
+    if wrong_key_flag:
+        return IngestionCheckResponse(
+            status="wrong_key",
+            message="Authentication failed: invalid or mismatched API key detected during ingestion.",
+            services=[],
+            has_ingested_spans=False,
+            has_ingested_metrics=False,
+            has_ingested_logs=False,
+        )
+
+    # 3. Query ClickHouse telemetry status
     ch = clickhouse_connect.get_client(
         host=settings.CLICKHOUSE_HOST,
         port=settings.CLICKHOUSE_PORT,
@@ -267,11 +374,68 @@ async def check_ingestion(session: AuthenticatedSession = Depends(get_current_se
         spans_res = ch.command("SELECT count() FROM otel_spans WHERE org_id = %(org_id)s", parameters=params)
         metrics_res = ch.command("SELECT count() FROM otel_metrics WHERE org_id = %(org_id)s", parameters=params)
         logs_res = ch.command("SELECT count() FROM otel_logs WHERE org_id = %(org_id)s", parameters=params)
+
+        has_spans = (spans_res > 0)
+        has_metrics = (metrics_res > 0)
+        has_logs = (logs_res > 0)
+
+        if not (has_spans or has_metrics or has_logs):
+            return IngestionCheckResponse(
+                status="no_data_yet",
+                message="Waiting for first data... Run the instrumentation snippet above to start sending telemetry.",
+                services=[],
+                has_ingested_spans=False,
+                has_ingested_metrics=False,
+                has_ingested_logs=False,
+            )
+
+        # Telemetry is present -> inspect service names
+        svc_rows = ch.query(
+            "SELECT groupUniqArray(service_name) FROM otel_spans WHERE org_id = %(org_id)s",
+            parameters=params
+        ).result_rows
+        service_names = []
+        if svc_rows and svc_rows[0] and svc_rows[0][0]:
+            service_names = [s for s in svc_rows[0][0] if s]
+
+        # Check if service names are missing or generic unknown
+        unknown_services = {"unknown_service", "unknown-service", "unknown", ""}
+        valid_services = [s for s in service_names if s not in unknown_services]
+
+        if not valid_services and (service_names or has_spans):
+            return IngestionCheckResponse(
+                status="data_without_service_name",
+                message="Data received but service.name is missing ('unknown_service'). Please set OTEL_SERVICE_NAME in your environment.",
+                services=service_names,
+                has_ingested_spans=has_spans,
+                has_ingested_metrics=has_metrics,
+                has_ingested_logs=has_logs,
+            )
+
+        # Check trace linking (parent spans)
+        trace_link_res = ch.command(
+            "SELECT countIf(parent_span_id != '') FROM otel_spans WHERE org_id = %(org_id)s",
+            parameters=params
+        )
+        if spans_res > 1 and trace_link_res == 0:
+            return IngestionCheckResponse(
+                status="data_without_trace_links",
+                message="Spans received without trace correlation (no parent span links). Ensure distributed tracing context propagation is enabled.",
+                services=valid_services or service_names,
+                has_ingested_spans=has_spans,
+                has_ingested_metrics=has_metrics,
+                has_ingested_logs=has_logs,
+            )
+
+        # Success with service list
+        return IngestionCheckResponse(
+            status="success",
+            message="Telemetry ingested successfully!",
+            services=sorted(list(set(valid_services or service_names))),
+            has_ingested_spans=has_spans,
+            has_ingested_metrics=has_metrics,
+            has_ingested_logs=has_logs,
+        )
+
     finally:
         ch.close()
-
-    return IngestionCheckResponse(
-        has_ingested_spans=(spans_res > 0),
-        has_ingested_metrics=(metrics_res > 0),
-        has_ingested_logs=(logs_res > 0),
-    )

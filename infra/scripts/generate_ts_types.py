@@ -21,6 +21,8 @@ def map_type(prop_schema: dict) -> str:
     prop_type = prop_schema.get("type")
     if prop_type == "string":
         return "string"
+    elif prop_type == "null":
+        return "null"
     elif prop_type in ("integer", "number"):
         return "number"
     elif prop_type == "boolean":

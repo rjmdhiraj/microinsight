@@ -174,8 +174,47 @@ async def evaluate_anomalies_task(ctx):
         raise
 
 
+async def dispatch_incident_alerts_task(ctx, incident_id: str, org_id: str):
+    """
+    ARQ background worker task to dispatch alerts for a confirmed incident.
+    """
+    logger.info(f"Worker dispatching alerts for incident {incident_id} (org {org_id})...")
+    pg_pool = ctx.get("pg_pool")
+    if not pg_pool:
+        pg_pool = await get_pg_pool()
+        ctx["pg_pool"] = pg_pool
+
+    import redis.asyncio as aioredis
+    import uuid
+    redis_settings = get_redis_settings()
+    redis_client = aioredis.Redis(
+        host=redis_settings.host,
+        port=redis_settings.port,
+        password=redis_settings.password,
+        decode_responses=True,
+    )
+
+    try:
+        from app.notifications.dispatcher import dispatch_incident_alerts
+        async with pg_pool.acquire() as conn:
+            results = await dispatch_incident_alerts(
+                conn=conn,
+                redis=redis_client,
+                incident_id=uuid.UUID(incident_id),
+                org_id=org_id,
+                dispatch_kind="initial"
+            )
+            logger.info(f"Alert dispatch completed for incident {incident_id}: {results}")
+            return {"status": "completed", "results": results}
+    except Exception as e:
+        logger.error(f"Error in dispatch_incident_alerts_task: {e}", exc_info=True)
+        raise
+    finally:
+        await redis_client.aclose()
+
+
 class WorkerSettings:
-    functions = [aggregate_dependencies_task, evaluate_anomalies_task]
+    functions = [aggregate_dependencies_task, evaluate_anomalies_task, dispatch_incident_alerts_task]
     cron_jobs = [
         cron(aggregate_dependencies_task, second=0),
         cron(evaluate_anomalies_task, second=5),

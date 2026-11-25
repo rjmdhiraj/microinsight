@@ -173,9 +173,12 @@ def validate_destination_url(url: str, destination_type: str = "webhook") -> Tup
             raise SSRFProtectionError("Slack webhooks are strictly limited to 'hooks.slack.com'")
 
     # 6. Check literal IP or resolve DNS
+    from app.config import is_deployed_environment
+    is_dev_test_receiver = (not is_deployed_environment() and hostname == "alert-receiver")
+
     direct_ip = parse_ip_address(hostname)
     if direct_ip:
-        if is_ip_blocked(direct_ip):
+        if is_ip_blocked(direct_ip) and not is_dev_test_receiver:
             raise SSRFProtectionError(f"Target address '{direct_ip}' is in a prohibited private or reserved network")
         validated_ip_str = str(direct_ip)
     else:
@@ -193,7 +196,7 @@ def validate_destination_url(url: str, destination_type: str = "webhook") -> Tup
             sockaddr = info[4]
             ip_str = sockaddr[0]
             parsed_ip = ipaddress.ip_address(ip_str)
-            if is_ip_blocked(parsed_ip):
+            if is_ip_blocked(parsed_ip) and not is_dev_test_receiver:
                 raise SSRFProtectionError(f"Hostname '{hostname}' resolved to blocked private address '{ip_str}'")
             resolved_ips.append(ip_str)
 

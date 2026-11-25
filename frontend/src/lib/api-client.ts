@@ -30,6 +30,10 @@ import {
   ServiceListResponse,
   ServiceDetail,
   OrgMemberListResponse,
+  OrgDetailResponse,
+  InviteListResponse,
+  InviteItem,
+  IngestionCheckResponse,
   LogListResponse,
   TraceDetailResponse,
   MetricListResponse,
@@ -230,10 +234,47 @@ export const api = {
 
   // Organizations & Members
   orgs: {
+    getCurrent: () =>
+      apiRequest<OrgDetailResponse>("/orgs/current", {
+        method: "GET",
+      }),
+    updateCurrent: (data: { name?: string; slug?: string }) =>
+      apiRequest<OrgDetailResponse>("/orgs/current", {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
     listMembers: () =>
       apiRequest<OrgMemberListResponse>("/orgs/members", {
         method: "GET",
       }),
+    removeMember: (userId: string) =>
+      apiRequest<{ status: string; message: string }>(`/orgs/members/${userId}`, {
+        method: "DELETE",
+      }),
+    listInvites: () =>
+      apiRequest<InviteListResponse>("/orgs/invites", {
+        method: "GET",
+      }),
+    createInvite: (data: { email: string; role: string }) =>
+      apiRequest<InviteItem>("/orgs/invites", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    revokeInvite: (inviteId: string) =>
+      apiRequest<{ status: string; message: string }>(`/orgs/invites/${inviteId}`, {
+        method: "DELETE",
+      }),
+  },
+
+  // Onboarding
+  onboarding: {
+    checkIngestion: (keyId?: string) =>
+      apiRequest<IngestionCheckResponse>(
+        `/onboarding/ingestion-check${keyId ? `?key_id=${encodeURIComponent(keyId)}` : ""}`,
+        {
+          method: "GET",
+        }
+      ),
   },
 
   // Topology & Services

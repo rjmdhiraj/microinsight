@@ -45,6 +45,9 @@ class InviteListResponse(BaseModel):
 
 
 class IngestionCheckResponse(BaseModel):
-    has_ingested_spans: bool
-    has_ingested_metrics: bool
-    has_ingested_logs: bool
+    status: str = Field(description="Ingestion health status: no_data_yet, wrong_key, data_without_service_name, data_without_trace_links, or success")
+    message: str = Field(description="Human-readable status advice or troubleshooting guidance")
+    services: List[str] = Field(default_factory=list, description="List of recognized microservice names")
+    has_ingested_spans: bool = False
+    has_ingested_metrics: bool = False
+    has_ingested_logs: bool = False

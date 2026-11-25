@@ -39,7 +39,7 @@ export function TraceWaterfall({ initialTraceId, initialTimeRange, onNavigateToL
       setTraceData(res);
       // Auto-expand top level
       const topIds = new Set<string>();
-      res.spans.forEach((s) => topIds.add(s.span_id));
+      (res.spans || []).forEach((s) => topIds.add(s.span_id));
       setExpandedSpanIds(topIds);
     } catch (err: any) {
       setError(err.detail || err.message || "Failed to fetch trace waterfall");
@@ -214,7 +214,7 @@ export function TraceWaterfall({ initialTraceId, initialTimeRange, onNavigateToL
         {/* Child Spans */}
         {isExpanded &&
           hasChildren &&
-          span.children.map((child) => renderSpanRow(child, depth + 1, totalDurationMs))}
+          span.children?.map((child) => renderSpanRow(child, depth + 1, totalDurationMs))}
       </div>
     );
   };
@@ -333,7 +333,7 @@ export function TraceWaterfall({ initialTraceId, initialTimeRange, onNavigateToL
                       if (s.children) collect(s.children);
                     });
                   };
-                  collect(traceData.spans);
+                  collect(traceData.spans || []);
                   setExpandedSpanIds(allIds);
                 }}
                 className="px-2 py-1 text-[11px] font-medium rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-raised)] text-[var(--color-text-secondary)] transition-colors"
@@ -351,7 +351,7 @@ export function TraceWaterfall({ initialTraceId, initialTimeRange, onNavigateToL
 
           {/* Span Tree */}
           <div className="divide-y divide-[var(--border)]">
-            {traceData.spans.map((rootSpan) =>
+            {(traceData.spans || []).map((rootSpan) =>
               renderSpanRow(rootSpan, 0, traceData.duration_ms)
             )}
           </div>

@@ -1,7 +1,11 @@
 import json
 import logging
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from email.message import EmailMessage as PyEmailMessage
 from typing import List, Optional
+import aiosmtplib
+
 from app.config import settings, is_deployed_environment
 from app.ingest.auth import get_redis_client
 
@@ -16,13 +20,75 @@ class EmailMessage:
     token: Optional[str] = None
 
 
-class EmailService:
-    """Mockable email service storing outbound emails in an in-memory outbox and Redis for test fixtures."""
+class BaseEmailProvider(ABC):
+    """Abstract interface for transactional and alert email dispatch."""
+
+    @abstractmethod
+    async def send_email(self, msg: EmailMessage) -> bool:
+        """Dispatches an email message asynchronously."""
+        pass
+
+
+class SMTPEmailProvider(BaseEmailProvider):
+    """Real SMTP email provider configured via environment variables."""
+
+    def __init__(
+        self,
+        host: Optional[str] = None,
+        port: Optional[int] = None,
+        user: Optional[str] = None,
+        password: Optional[str] = None,
+        from_email: Optional[str] = None,
+        use_tls: Optional[bool] = None,
+    ):
+        self.host = host or settings.SMTP_HOST
+        self.port = port or settings.SMTP_PORT
+        self.user = user or settings.SMTP_USER
+        self.password = password or settings.SMTP_PASSWORD
+        self.from_email = from_email or settings.SMTP_FROM
+        self.use_tls = use_tls if use_tls is not None else settings.SMTP_USE_TLS
+
+    async def send_email(self, msg: EmailMessage) -> bool:
+        if not self.host:
+            err_msg = "SMTP_HOST is not configured; cannot dispatch live email."
+            if is_deployed_environment():
+                logger.error(err_msg)
+                raise RuntimeError(err_msg)
+            logger.warning(f"{err_msg} Skipping live delivery.")
+            return False
+
+        message = PyEmailMessage()
+        message["From"] = self.from_email
+        message["To"] = msg.to_email
+        message["Subject"] = msg.subject
+        message.set_content(msg.body)
+
+        try:
+            await aiosmtplib.send(
+                message,
+                hostname=self.host,
+                port=self.port,
+                username=self.user,
+                password=self.password,
+                start_tls=self.use_tls,
+                timeout=10,
+            )
+            logger.info(f"Live SMTP email dispatched to {msg.to_email} via {self.host}:{self.port}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send email to {msg.to_email} via SMTP: {e}", exc_info=True)
+            if is_deployed_environment():
+                raise
+            return False
+
+
+class MockOutboxEmailProvider(BaseEmailProvider):
+    """Mock provider recording outbound emails in memory and Redis for dev/test verification."""
 
     def __init__(self):
         self.mock_outbox: List[EmailMessage] = []
 
-    async def _record_email_for_tests(self, msg: EmailMessage) -> None:
+    async def send_email(self, msg: EmailMessage) -> bool:
         if not is_deployed_environment():
             self.mock_outbox.append(msg)
             try:
@@ -38,32 +104,53 @@ class EmailService:
                 )
             except Exception as e:
                 logger.warning(f"Could not persist email to Redis test outbox: {e}")
+            print(f"[EMAIL OUTBOX] Email recorded for {msg.to_email}: {msg.subject} (token: {msg.token})", flush=True)
+        return True
+
+    def clear(self) -> None:
+        self.mock_outbox.clear()
+
+
+class EmailService:
+    """Unified email service delegating to the active provider (SMTP or Mock Outbox)."""
+
+    def __init__(self, provider: Optional[BaseEmailProvider] = None):
+        if provider:
+            self.provider = provider
+        elif settings.SMTP_HOST:
+            self.provider = SMTPEmailProvider()
+        else:
+            self.provider = MockOutboxEmailProvider()
+
+    def set_provider(self, provider: BaseEmailProvider) -> None:
+        """Allows injecting custom provider for testing or runtime environment switches."""
+        self.provider = provider
+
+    @property
+    def mock_outbox(self) -> List[EmailMessage]:
+        if isinstance(self.provider, MockOutboxEmailProvider):
+            return self.provider.mock_outbox
+        return []
 
     async def send_verification_email(self, to_email: str, token: str) -> None:
         subject = "Verify your MicroInsight email address"
         body = f"Click here to verify your account: https://app.microinsight.io/verify?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
-        await self._record_email_for_tests(msg)
-        if not is_deployed_environment():
-            print(f"[EMAIL OUTBOX] Verification email dispatched to {to_email} (token: {token})", flush=True)
+        await self.provider.send_email(msg)
         logger.info(f"Verification email dispatched to {to_email} (link: https://app.microinsight.io/verify?token={token})")
 
     async def send_password_reset_email(self, to_email: str, token: str) -> None:
         subject = "Reset your MicroInsight password"
         body = f"Click here to reset your password: https://app.microinsight.io/reset-password?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
-        await self._record_email_for_tests(msg)
-        if not is_deployed_environment():
-            print(f"[EMAIL OUTBOX] Password reset email dispatched to {to_email} (token: {token})", flush=True)
+        await self.provider.send_email(msg)
         logger.info(f"Password reset email dispatched to {to_email} (link: https://app.microinsight.io/reset-password?token={token})")
 
     async def send_invitation_email(self, to_email: str, org_name: str, token: str) -> None:
         subject = f"You have been invited to join {org_name} on MicroInsight"
         body = f"Click here to accept the invitation: https://app.microinsight.io/accept-invite?token={token}"
         msg = EmailMessage(to_email=to_email, subject=subject, body=body, token=token)
-        await self._record_email_for_tests(msg)
-        if not is_deployed_environment():
-            print(f"[EMAIL OUTBOX] Invitation email dispatched to {to_email} (token: {token})", flush=True)
+        await self.provider.send_email(msg)
         logger.info(f"Invitation email dispatched to {to_email} (link: https://app.microinsight.io/accept-invite?token={token})")
 
     async def send_incident_alert_email(
@@ -108,13 +195,12 @@ class EmailService:
             f"View Incident: {deep_link}\n"
         )
         msg = EmailMessage(to_email=to_email, subject=subject, body=body)
-        await self._record_email_for_tests(msg)
-        if not is_deployed_environment():
-            print(f"[EMAIL OUTBOX] Incident alert email dispatched to {to_email}: {subject}", flush=True)
+        await self.provider.send_email(msg)
         logger.info(f"Incident alert email dispatched to {to_email} ({subject})")
 
     def clear(self) -> None:
-        self.mock_outbox.clear()
+        if isinstance(self.provider, MockOutboxEmailProvider):
+            self.provider.clear()
 
 
 email_service = EmailService()

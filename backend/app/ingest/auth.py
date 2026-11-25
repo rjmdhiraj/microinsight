@@ -169,6 +169,11 @@ async def authenticate_ingest_request(request: Request) -> AuthenticatedTenant:
         row = await conn.fetchrow("SELECT org_id, key_id, is_active FROM lookup_api_key($1);", key_hash)
 
     if not row or not row["is_active"]:
+        if row and not row["is_active"]:
+            try:
+                await redis.set(f"ingest:wrong_key:{row['org_id']}", "revoked_or_inactive", ex=300)
+            except Exception:
+                pass
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid, inactive, or revoked API key"

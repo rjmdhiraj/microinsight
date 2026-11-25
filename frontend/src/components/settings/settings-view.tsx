@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Key,
   Shield,
@@ -11,17 +11,18 @@ import {
   Check,
   AlertTriangle,
   Building,
-  User,
   RefreshCw,
+  Save,
 } from "lucide-react";
 import { UserMeResponse, ApiKeyItem } from "@/types/api";
 import { api, ApiError } from "@/lib/api-client";
 
 interface SettingsViewProps {
-  currentUser: UserMeResponse | null;
+  currentUser?: UserMeResponse | null;
 }
 
-export function SettingsView({ currentUser }: SettingsViewProps) {
+export function SettingsView({ currentUser: initialUser }: SettingsViewProps) {
+  const [currentUser, setCurrentUser] = useState<UserMeResponse | null>(initialUser || null);
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [isLoadingKeys, setIsLoadingKeys] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -31,9 +32,31 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
+  // Org settings
+  const [orgName, setOrgName] = useState("");
+  const [orgSlug, setOrgSlug] = useState("");
+  const [isSavingOrg, setIsSavingOrg] = useState(false);
+
+  useEffect(() => {
+    if (initialUser) {
+      setCurrentUser(initialUser);
+      setOrgName(initialUser.org_name || "");
+    } else {
+      api.auth.getMe().then((u) => {
+        setCurrentUser(u);
+        setOrgName(u.org_name || "");
+      }).catch(() => {});
+    }
+
+    api.orgs.getCurrent().then((org) => {
+      setOrgName(org.name);
+      setOrgSlug(org.slug);
+    }).catch(() => {});
+  }, [initialUser]);
+
   const isOwner = currentUser?.role?.toLowerCase() === "owner";
 
-  const fetchKeys = async () => {
+  const fetchKeys = useCallback(async () => {
     setIsLoadingKeys(true);
     setActionError(null);
     try {
@@ -48,11 +71,33 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
     } finally {
       setIsLoadingKeys(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchKeys();
-  }, []);
+  }, [fetchKeys]);
+
+  const handleUpdateOrg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner || isSavingOrg) return;
+
+    setIsSavingOrg(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await api.orgs.updateCurrent({
+        name: orgName.trim(),
+        slug: orgSlug.trim(),
+      });
+      setOrgName(res.name);
+      setOrgSlug(res.slug);
+      setActionSuccess("Organization settings updated successfully.");
+    } catch (err: any) {
+      setActionError(err.detail || "Failed to update organization details.");
+    } finally {
+      setIsSavingOrg(false);
+    }
+  };
 
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,6 +126,9 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
   };
 
   const handleRevokeKey = async (keyId: string) => {
+    if (!confirm("Are you sure you want to revoke this API key? Services using it will be rejected immediately.")) {
+      return;
+    }
     setActionError(null);
     setActionSuccess(null);
     try {
@@ -104,7 +152,7 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-6 max-w-5xl mx-auto" role="region" aria-label="Workspace Settings">
       {/* Header Banner */}
       <div className="p-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -114,10 +162,10 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
             </div>
             <div>
               <h1 className="text-lg font-semibold tracking-tight text-[var(--color-text-primary)]">
-                {currentUser?.org_name || "MicroInsight Workspace"}
+                {currentUser?.org_name || orgName || "MicroInsight Workspace"}
               </h1>
               <p className="text-xs text-[var(--color-text-secondary)]">
-                Manage organization credentials, RBAC policies, and telemetry ingestion keys.
+                Manage organization details, RBAC policies, and telemetry ingestion keys.
               </p>
             </div>
           </div>
@@ -140,11 +188,11 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
         {!isOwner && (
           <div
             role="status"
-            className="p-3.5 rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs flex items-start gap-2.5"
+            className="p-3.5 rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-950 dark:text-amber-100 font-medium text-xs flex items-start gap-2.5"
           >
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
             <div>
-              <strong className="font-semibold">Member Permissions Notice:</strong> You are signed in as a Member. Organization settings, member invitations, and ingestion API key generation require Owner privileges.
+              <strong className="font-semibold">Member Permissions Notice:</strong> You are signed in as a Member. Organization settings and ingestion API key generation require Owner privileges.
             </div>
           </div>
         )}
@@ -188,6 +236,63 @@ export function SettingsView({ currentUser }: SettingsViewProps) {
           </button>
         </div>
       )}
+
+      {/* Organization Details Section */}
+      <div className="p-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)] space-y-4">
+        <div>
+          <h2 className="text-sm font-semibold text-[var(--color-text-primary)] flex items-center gap-2">
+            <Building className="w-4 h-4 text-[var(--accent)]" />
+            <span>Workspace Profile</span>
+          </h2>
+          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+            Organization display name and URL identifier slug.
+          </p>
+        </div>
+
+        <form onSubmit={handleUpdateOrg} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="orgNameInput" className="block text-xs font-semibold text-[var(--color-text-primary)]">
+                Organization Name
+              </label>
+              <input
+                id="orgNameInput"
+                type="text"
+                disabled={!isOwner}
+                value={orgName}
+                onChange={(e) => setOrgName(e.target.value)}
+                className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-primary)] disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="orgSlugInput" className="block text-xs font-semibold text-[var(--color-text-primary)]">
+                Organization Slug
+              </label>
+              <input
+                id="orgSlugInput"
+                type="text"
+                disabled={!isOwner}
+                value={orgSlug}
+                onChange={(e) => setOrgSlug(e.target.value)}
+                className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--color-text-primary)] disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          {isOwner && (
+            <div className="flex justify-end pt-2">
+              <button
+                type="submit"
+                disabled={isSavingOrg}
+                className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--color-text-primary)] text-[var(--background)] hover:opacity-90 disabled:opacity-50 transition-all"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSavingOrg ? "Saving..." : "Save Workspace Profile"}</span>
+              </button>
+            </div>
+          )}
+        </form>
+      </div>
 
       {/* Generated Raw Key Reveal Alert */}
       {createdKey && (

@@ -254,10 +254,10 @@ export function LogsExplorer({ initialTraceId, onNavigateToTrace }: LogsExplorer
                       {/* Severity Badge */}
                       <span
                         className={`px-1.5 py-0.5 text-[10px] font-semibold uppercase rounded border ${getSeverityBadgeClass(
-                          log.severity_text
+                          log.severity_text || "INFO"
                         )}`}
                       >
-                        {log.severity_text}
+                        {log.severity_text || "INFO"}
                       </span>
 
                       {/* Service Name */}

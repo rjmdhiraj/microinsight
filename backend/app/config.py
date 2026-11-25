@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     ALERT_ENCRYPTION_KEYS: Optional[str] = None
     ALERT_PRIMARY_KEY_ID: str = "v1"
 
+    # Email / SMTP Configuration
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USER: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM: str = "alerts@microinsight.io"
+    SMTP_USE_TLS: bool = True
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

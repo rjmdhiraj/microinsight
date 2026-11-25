@@ -7,6 +7,7 @@ import { TopBar } from "./top-bar";
 import { CommandPalette } from "./command-palette";
 import { IncidentView } from "@/components/incident/incident-view";
 import { SettingsView } from "@/components/settings/settings-view";
+import { TeamView } from "@/components/team/team-view";
 import { OverviewView } from "@/components/overview/overview-view";
 import { TopologyView } from "@/components/topology/topology-view";
 import { LogsExplorer } from "@/components/telemetry/logs-explorer";
@@ -223,7 +224,9 @@ export function AppShell({ children }: AppShellProps) {
               />
             ) : activeTab === "metrics" ? (
               <MetricsExplorer />
-            ) : activeTab === "settings" || activeTab === "team" ? (
+            ) : activeTab === "team" ? (
+              <TeamView currentUser={currentUser} />
+            ) : activeTab === "settings" ? (
               <SettingsView currentUser={currentUser} />
             ) : (
               <OverviewView

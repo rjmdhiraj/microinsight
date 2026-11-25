@@ -152,8 +152,48 @@
     - 100% WCAG 2.1 AA Axe compliance (0 violations) across all views.
     - Screenshots captured at 1440x900 in light and dark mode in `docs/screenshots/step5/`.
 
+- **Frontend on Real APIs (`Task 9 - Step 6: Onboarding Wizard, Integration Docs, Team & Settings, Real Email & End-to-End Alert Delivery Proof`) [done]**:
+  - **Prerequisites & Hardening Checks**:
+    - *Pytest File Path Consistency*: Verified `docker compose exec -T backend pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returns 0 lines (clean!). All 107 tests print with canonical `path/to/test.py::test_name` syntax.
+    - *Seed Key Flagging*: Seeded API keys explicitly marked `is_seed=true` in PostgreSQL (`api_keys` table).
+    - *ClickHouse App User Profile Limits*: Set in ClickHouse profile for `microinsight_app` and verified via `SHOW CREATE USER microinsight_app`: `readonly = 1, max_execution_time = 5, max_memory_usage = 100000000, max_rows_to_read = 1000000, max_concurrent_queries_for_user = 10`.
+    - *Rate Limiting & Narrow Time Range UI Guidance*: Logs search rate limit enforced at 20 req/min; Explorer UI displays actionable guidance to "narrow the time range" when ClickHouse limits are hit.
+    - *Development Performance Scope*: Documented that overview (55ms/24h, 17ms/7d) and explorer metrics come from ~10k synthetic rows (~10,440 span rollups) and represent development downsampling measurements, not production load test results.
+  - **Onboarding Wizard (`/onboarding`)**:
+    - 4-step wizard: Workspace setup, Ingestion API key generation shown once with Copy button, language picker with copyable snippets (`x-microinsight-api-key`), and live Ingestion Monitor.
+    - `GET /api/v1/onboarding/ingestion-check` handles all 5 distinct states:
+      - `no_data_yet`: Waiting for first telemetry data.
+      - `wrong_key`: Authentication failure from invalid, inactive, or revoked API key.
+      - `data_without_service_name`: Telemetry received without `service.name` (`unknown_service`).
+      - `data_without_trace_links`: Multiple spans received without parent span correlation.
+      - `success`: Correlated telemetry with discovered service list.
+  - **Integration Documentation (`docs/INTEGRATION.md`)**:
+    - Copy-paste snippets for Node.js, Python, Java agent, and OpenTelemetry Collector.
+    - Executable integration test `tests/test_integration_snippets.py` verifies all snippets land data in ClickHouse for the tenant org.
+  - **Email Provider Interface & SMTP Support**:
+    - `backend/app/notifications/email.py` defines `BaseEmailProvider`, `SMTPEmailProvider` (configurable via `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_USE_TLS`), and `MockOutboxEmailProvider`.
+    - `EmailService` delegates to active provider based on environment configuration.
+  - **Team & Settings Management**:
+    - `/team`: Member list, role badges, owner-only invite modal, revoke invite, and member removal (`DELETE /api/v1/orgs/members/{user_id}`). Blocks removing the last owner. Purges removed member sessions from PostgreSQL and Redis.
+    - `/settings`: Workspace profile edit (`PATCH /api/v1/orgs/current`), Ingestion API keys management, reveal once, and revoke confirmation.
+    - Strict RBAC: Owner controls hidden from Members in UI, backed by server-side HTTP 403 enforcement.
+  - **End-to-End Proof of Alert Delivery**:
+    - Created receiver container `microinsight-alert-receiver` on compose network.
+    - Confirmed incident in the stack triggered worker dispatch task (`dispatch_incident_alerts_task`).
+    - Worker sent signed webhook payload to `http://alert-receiver/webhook`.
+    - Receiver container verified HMAC-SHA256 signature (`x-microinsight-signature-256`, `x-microinsight-timestamp`) and logged:
+      `[ALERT-RECEIVER] SIGNATURE VERIFIED: SUCCESS (HMAC-SHA256 valid)` for Incident `5fc2cfc7-15db-458c-a98b-fa171f5d299f` on `api-gateway`.
+  - **Quality & Accessibility Compliance**:
+    - 100% WCAG 2.1 AA Axe compliance (0 violations) across `/onboarding`, `/team`, and `/settings`.
+    - High-contrast 1440x900 screenshots in light and dark mode captured in `docs/screenshots/step6/`.
+  - **Full Test Suite Verification**:
+    - Backend: 107/107 pytest tests passing with `-W error::ResourceWarning` in 15.6s.
+    - Frontend Unit: 50/50 Vitest tests passing in 390ms.
+    - Playwright E2E: 35/35 tests passing across entire app in 1.0m.
+    - OpenAPI Drift: `check_type_drift.py` passing with 0 drift.
+
 ## In progress
-- (none - Step 5 complete, ready for review)
+- (none - Step 6 complete, ready for review)
 
 ## Pending (MVP order)
 8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics

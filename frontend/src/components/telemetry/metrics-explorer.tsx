@@ -73,7 +73,7 @@ export function MetricsExplorer() {
       : metricsData;
 
     filtered.forEach((series) => {
-      series.points.forEach((pt) => {
+      series.points?.forEach((pt) => {
         const existing = timeMap.get(pt.timestamp);
         if (existing) {
           existing.value += pt.value;
