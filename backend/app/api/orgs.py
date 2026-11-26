@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from typing import Optional, List
 from fastapi import APIRouter, HTTPException, status, Depends, Query
@@ -204,6 +205,35 @@ async def create_invite(
     user_uuid = uuid.UUID(session.user_id)
 
     async with tenant_transaction(session.org_id) as conn:
+        # Check if target email belongs to an existing member of this organization
+        existing_member = await conn.fetchrow(
+            """
+            SELECT om.user_id FROM organization_members om
+            JOIN users u ON om.user_id = u.id
+            WHERE om.org_id = $1 AND lower(u.email) = $2;
+            """,
+            org_uuid, normalized_email
+        )
+        if existing_member:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User is already a member of this organization"
+            )
+
+        # Check if user already has an active pending invitation
+        existing_invite = await conn.fetchrow(
+            """
+            SELECT id FROM invitations
+            WHERE org_id = $1 AND lower(email) = $2 AND accepted_at IS NULL AND expires_at > now();
+            """,
+            org_uuid, normalized_email
+        )
+        if existing_invite:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="An active invitation has already been sent to this email address"
+            )
+
         # Fetch org name
         org_row = await conn.fetchrow("SELECT name FROM organizations WHERE id = $1;", org_uuid)
         org_name = org_row["name"] if org_row else "MicroInsight"
@@ -300,6 +330,30 @@ async def accept_invite(
     }
 
 
+async def check_onboarding_rate_limit(
+    session: AuthenticatedSession = Depends(get_current_session),
+) -> AuthenticatedSession:
+    """
+    Enforces per-user rate limit on onboarding ingestion check:
+    30 requests per minute. Returns HTTP 429 when limit is exceeded.
+    """
+    redis = await get_redis_client()
+    current_minute = int(time.time() // 60)
+    limit = 30
+    cache_key = f"ratelimit:onboarding:ingestion_check:{session.user_id}:{current_minute}"
+    pipe = redis.pipeline()
+    pipe.incr(cache_key)
+    pipe.expire(cache_key, 65)
+    results = await pipe.execute()
+    if results[0] > limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many ingestion check requests. Please slow down and try again shortly.",
+            headers={"Retry-After": "60"},
+        )
+    return session
+
+
 # Onboarding Ingestion Check
 onboarding_router = APIRouter(prefix="/api/v1/onboarding", tags=["Onboarding"])
 
@@ -307,10 +361,11 @@ onboarding_router = APIRouter(prefix="/api/v1/onboarding", tags=["Onboarding"])
 @onboarding_router.get("/ingestion-check", response_model=IngestionCheckResponse)
 async def check_ingestion(
     key_id: Optional[str] = Query(None),
-    session: AuthenticatedSession = Depends(get_current_session)
+    session: AuthenticatedSession = Depends(check_onboarding_rate_limit)
 ):
     """
     Polls live ingestion status to detect incoming telemetry for the active organization.
+    Queries ClickHouse bounded to a 24-hour lookback window.
     Returns distinct states:
     - wrong_key: Inactive, revoked, or mismatched API key used
     - no_data_yet: No spans, metrics, or logs received yet
@@ -322,8 +377,7 @@ async def check_ingestion(
     if key_id:
         try:
             k_uuid = uuid.UUID(key_id)
-            pool = await get_pg_pool()
-            async with pool.acquire() as conn:
+            async with tenant_transaction(session.org_id) as conn:
                 k_row = await conn.fetchrow(
                     "SELECT is_active FROM api_keys WHERE id = $1 AND org_id = $2;",
                     k_uuid, uuid.UUID(session.org_id)
@@ -371,9 +425,18 @@ async def check_ingestion(
 
     params = {"org_id": session.org_id}
     try:
-        spans_res = ch.command("SELECT count() FROM otel_spans WHERE org_id = %(org_id)s", parameters=params)
-        metrics_res = ch.command("SELECT count() FROM otel_metrics WHERE org_id = %(org_id)s", parameters=params)
-        logs_res = ch.command("SELECT count() FROM otel_logs WHERE org_id = %(org_id)s", parameters=params)
+        spans_res = ch.command(
+            "SELECT count() FROM otel_spans WHERE org_id = %(org_id)s AND start_time >= now64() - INTERVAL 24 HOUR",
+            parameters=params,
+        )
+        metrics_res = ch.command(
+            "SELECT count() FROM otel_metrics WHERE org_id = %(org_id)s AND timestamp >= now64() - INTERVAL 24 HOUR",
+            parameters=params,
+        )
+        logs_res = ch.command(
+            "SELECT count() FROM otel_logs WHERE org_id = %(org_id)s AND timestamp >= now64() - INTERVAL 24 HOUR",
+            parameters=params,
+        )
 
         has_spans = (spans_res > 0)
         has_metrics = (metrics_res > 0)
@@ -389,9 +452,9 @@ async def check_ingestion(
                 has_ingested_logs=False,
             )
 
-        # Telemetry is present -> inspect service names
+        # Telemetry is present -> inspect service names within the 24h window
         svc_rows = ch.query(
-            "SELECT groupUniqArray(service_name) FROM otel_spans WHERE org_id = %(org_id)s",
+            "SELECT groupUniqArray(service_name) FROM otel_spans WHERE org_id = %(org_id)s AND start_time >= now64() - INTERVAL 24 HOUR",
             parameters=params
         ).result_rows
         service_names = []
@@ -412,9 +475,9 @@ async def check_ingestion(
                 has_ingested_logs=has_logs,
             )
 
-        # Check trace linking (parent spans)
+        # Check trace linking (parent spans) within the 24h window
         trace_link_res = ch.command(
-            "SELECT countIf(parent_span_id != '') FROM otel_spans WHERE org_id = %(org_id)s",
+            "SELECT countIf(parent_span_id != '') FROM otel_spans WHERE org_id = %(org_id)s AND start_time >= now64() - INTERVAL 24 HOUR",
             parameters=params
         )
         if spans_res > 1 and trace_link_res == 0:

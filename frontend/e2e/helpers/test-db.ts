@@ -70,4 +70,8 @@ export const testDb = {
       `seed-test-org "${options.orgName}" "${options.orgSlug}" "${options.ownerEmail}" "${options.ownerPwd}" "${options.memberEmail}" "${options.memberPwd}"`
     );
   },
+
+  sendOtlpSpans(apiKey: string, serviceName = "ecommerce-checkout") {
+    return runHelper(`send-otlp "${apiKey}" --service "${serviceName}"`);
+  },
 };

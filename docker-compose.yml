@@ -112,6 +112,10 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_USE_TLS: "false"
+      SMTP_FROM: alerts@microinsight.io
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
@@ -159,6 +163,10 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
       ALERT_ENCRYPTION_KEY: ${ALERT_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_USE_TLS: "false"
+      SMTP_FROM: alerts@microinsight.io
     volumes:
       - ./ai-engine/engine:/app/engine:ro
       - ./backend/app:/app/app:ro
@@ -180,6 +188,14 @@ services:
       - ./infra/alert-receiver/receiver.py:/app/receiver.py:ro
     ports:
       - "127.0.0.1:9999:80"
+
+  mailpit:
+    image: axllent/mailpit:v1.23
+    container_name: microinsight-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
 
   frontend:
     build:

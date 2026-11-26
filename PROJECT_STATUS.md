@@ -192,6 +192,38 @@
     - Playwright E2E: 35/35 tests passing across entire app in 1.0m.
     - OpenAPI Drift: `check_type_drift.py` passing with 0 drift.
 
+- **Task 10 Close-Out & System Hardening [done]**:
+  - **Worker Image Rebuild & Zero Hand-Copied Dependencies**:
+    - Added all runtime dependencies to `ai-engine/requirements.txt` (`pydantic-settings==2.16.3`, `aiosmtplib==5.1.3`, `httpx==0.28.1`, `argon2-cffi==25.1.0`, `cryptography==46.0.5`).
+    - Rebuilt `microinsight-worker` image with `--no-cache`.
+    - Automated import verification in fresh container confirms all worker dependencies import cleanly from requirements.
+  - **ClickHouse Admin Audit & Role Privilege Boundaries**:
+    - Codebase audit confirms zero occurrences of `microinsight_admin` or `CLICKHOUSE_ADMIN` in runtime code (`backend/app` and `ai-engine`).
+    - Verified `SHOW GRANTS` across all ClickHouse users: `microinsight_app` is strictly read-only with enforceable resource caps (`readonly = 1, max_execution_time = 5, max_memory_usage = 100000000, max_rows_to_read = 1000000, max_concurrent_queries_for_user = 10`); `microinsight_ingest` has INSERT-only rights on `otel_logs`, `otel_metrics`, and `otel_spans`; `microinsight_worker` has narrow SELECT rights on raw telemetry and SELECT/INSERT on discrete rollup tables.
+  - **Clean-Start Stack Proof**:
+    - Clean slate execution: `docker compose down -v` followed by `docker compose up -d --build`.
+    - `microinsight-migrate` ran migrations cleanly and exited `0`. All service healthchecks passed.
+    - Full test suites passed against clean stack: 115/115 pytest backend tests, 50/50 Vitest frontend tests, and 36/36 Playwright E2E tests.
+  - **Pytest Reporting Consistency**:
+    - Full unabridged `pytest -v` run verified with 115 passing tests.
+    - Grep verification `docker compose exec backend pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returned 0 lines (every test prints with its full file path `path/to/test.py::test_name`).
+  - **Honest Alert Delivery Proof via Real Pipeline**:
+    - Script `infra/scripts/run_real_pipeline_alert_proof.py` executes full pipeline: telemetry anomaly candidates -> `RCAEngine.analyze_anomalies` -> `incidents` insertion -> worker `dispatch_incident_alerts` -> webhook HMAC-SHA256 signature dispatch -> `alert-receiver` independent signature verifier.
+    - Verified incident row (`abf0bf03-e7b4-4209-b06c-42c5037b11f4`), `alert_dispatches` row (`e456dd31-4972-40af-9bbf-eb5bfcb227b8` with status `delivered`), and receiver container log: `[ALERT-RECEIVER] SIGNATURE VERIFIED: SUCCESS (HMAC-SHA256 valid)`.
+    - Relabeled earlier standalone script `infra/scripts/trigger_alert_proof.py` as "dispatch-path test".
+  - **Team & Onboarding Backend Tests (`tests/test_onboarding_and_team.py`)**:
+    - 9 comprehensive tests covering: last-owner removal protection (HTTP 400), Member rejected on Owner mutations (HTTP 403), removed user's session invalidated immediately across Postgres and Redis (HTTP 401), cross-tenant user ID manipulation returns HTTP 404, CSRF token required on mutating endpoints (HTTP 403), invitation for existing member rejected (HTTP 400), revoked invitation cannot be accepted (HTTP 400), onboarding ingestion check states, and ingestion check rate limiting (HTTP 429).
+  - **Ingestion-Check Hardening**:
+    - Bound `check_ingestion` in `backend/app/api/orgs.py` to a 24-hour lookback window (`start_time >= now64() - INTERVAL 24 HOUR`, `timestamp >= now64() - INTERVAL 24 HOUR`).
+    - Enforced per-user rate limit of 30 requests/minute returning HTTP 429 with `Retry-After: 60`.
+  - **Real SMTP Integration & Mailpit Verification**:
+    - Integrated `mailpit` container (`axllent/mailpit:v1.23`) on ports 1025 (SMTP) and 8025 (HTTP API) into `docker-compose.yml`.
+    - `tests/test_email_mailpit.py` tests live email dispatch over SMTP port 1025 and asserts message receipt and body content via Mailpit HTTP API port 8025.
+    - Authored `docs/EMAIL.md` detailing production email architecture, SPF records, DKIM 2048-bit key rotation, DMARC policies (`p=reject`), and sending domain setup.
+  - **Playwright Full New-User Journey & Axe Scans**:
+    - `frontend/e2e/new-user-flow.spec.ts`: complete end-to-end journey from `/signup` -> retrieve verification token from Mailpit API -> `/verify-email` -> `/login` -> `/onboarding` wizard -> generate live API key -> send real OTLP spans via HTTP gateway -> live ClickHouse detection -> UI transition to `Telemetry ingested successfully!` showing discovered `ecommerce-checkout` service (without direct DB inserts) -> Axe accessibility scans on `/onboarding`, `/team`, and `/settings` passing with 0 WCAG 2.1 AA violations -> deterministic exact UUID cleanup.
+    - Total Playwright test count: 36/36 tests passing cleanly.
+
 ## In progress
 - (none - Step 6 complete, ready for review)
 

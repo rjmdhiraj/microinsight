@@ -157,6 +157,11 @@ async def evaluate_anomalies_task(ctx):
                                     f"RCA completed for org {org_id}: Root cause '{diagnosis.root_cause_service}' "
                                     f"(confidence {diagnosis.confidence:.2f}, {diagnosis.confidence_label})"
                                 )
+                                if getattr(diagnosis, "incident_id", None):
+                                    try:
+                                        await dispatch_incident_alerts_task(ctx, diagnosis.incident_id, org_id)
+                                    except Exception as d_err:
+                                        logger.warning(f"Could not dispatch alerts for incident {diagnosis.incident_id}: {d_err}")
             except Exception as e:
                 logger.error(f"Failed anomaly evaluation for org {org_id}: {e}", exc_info=True)
 

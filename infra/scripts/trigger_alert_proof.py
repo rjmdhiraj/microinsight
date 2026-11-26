@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-End Proof of Alert Delivery: Worker triggers signed webhook to receiver container."""
+"""Dispatch-Path Test: Tests direct dispatch path from PostgreSQL incident row through worker ARQ task to receiver container."""
 
 import asyncio
 import json
@@ -31,7 +31,7 @@ REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "redis_auth_secret_dev_xyz")
 
 async def main():
     print("=" * 70)
-    print("END-TO-END ALERT DELIVERY PROOF: STACK WORKER -> SIGNED WEBHOOK")
+    print("DISPATCH-PATH TEST: DIRECT INCIDENT DISPATCH -> WORKER -> SIGNED WEBHOOK")
     print("=" * 70)
 
     # 1. Connect to PostgreSQL

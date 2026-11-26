@@ -33,8 +33,9 @@ def upgrade() -> None:
     AS $$
         SELECT count(*)::integer FROM api_keys WHERE is_seed = true;
     $$;
-    GRANT EXECUTE ON FUNCTION count_seeded_api_keys() TO microinsight_app;
     """)
+    op.execute("ALTER FUNCTION count_seeded_api_keys() OWNER TO microinsight_secdef_owner;")
+    op.execute("GRANT EXECUTE ON FUNCTION count_seeded_api_keys() TO microinsight_app;")
 
 
 def downgrade() -> None:

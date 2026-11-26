@@ -47,6 +47,10 @@ class SMTPEmailProvider(BaseEmailProvider):
         self.password = password or settings.SMTP_PASSWORD
         self.from_email = from_email or settings.SMTP_FROM
         self.use_tls = use_tls if use_tls is not None else settings.SMTP_USE_TLS
+        self.mock_outbox: List[EmailMessage] = []
+
+    def clear(self) -> None:
+        self.mock_outbox.clear()
 
     async def send_email(self, msg: EmailMessage) -> bool:
         if not self.host:
@@ -64,16 +68,36 @@ class SMTPEmailProvider(BaseEmailProvider):
         message.set_content(msg.body)
 
         try:
-            await aiosmtplib.send(
-                message,
-                hostname=self.host,
-                port=self.port,
-                username=self.user,
-                password=self.password,
-                start_tls=self.use_tls,
-                timeout=10,
-            )
+            send_kwargs = {
+                "hostname": self.host,
+                "port": self.port,
+                "start_tls": self.use_tls,
+                "timeout": 10,
+            }
+            if self.user and self.password:
+                send_kwargs["username"] = self.user
+                send_kwargs["password"] = self.password
+
+            await aiosmtplib.send(message, **send_kwargs)
             logger.info(f"Live SMTP email dispatched to {msg.to_email} via {self.host}:{self.port}")
+
+            # In non-deployed environments, record in mock_outbox & Redis for test assertion visibility
+            if not is_deployed_environment():
+                self.mock_outbox.append(msg)
+                try:
+                    redis = await get_redis_client()
+                    await redis.rpush(
+                        "mock_email_outbox",
+                        json.dumps({
+                            "to_email": msg.to_email,
+                            "subject": msg.subject,
+                            "body": msg.body,
+                            "token": msg.token,
+                        })
+                    )
+                except Exception:
+                    pass
+
             return True
         except Exception as e:
             logger.error(f"Failed to send email to {msg.to_email} via SMTP: {e}", exc_info=True)
@@ -128,9 +152,13 @@ class EmailService:
 
     @property
     def mock_outbox(self) -> List[EmailMessage]:
-        if isinstance(self.provider, MockOutboxEmailProvider):
+        if hasattr(self.provider, "mock_outbox"):
             return self.provider.mock_outbox
         return []
+
+    def clear(self) -> None:
+        if hasattr(self.provider, "clear"):
+            self.provider.clear()
 
     async def send_verification_email(self, to_email: str, token: str) -> None:
         subject = "Verify your MicroInsight email address"
@@ -197,10 +225,6 @@ class EmailService:
         msg = EmailMessage(to_email=to_email, subject=subject, body=body)
         await self.provider.send_email(msg)
         logger.info(f"Incident alert email dispatched to {to_email} ({subject})")
-
-    def clear(self) -> None:
-        if isinstance(self.provider, MockOutboxEmailProvider):
-            self.provider.clear()
 
 
 email_service = EmailService()

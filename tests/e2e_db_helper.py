@@ -411,6 +411,57 @@ async def cmd_seed_test_org(org_name: str, org_slug: str, owner_email: str, owne
     }))
 
 
+def cmd_send_otlp(api_key: str, service_name: str = "ecommerce-checkout"):
+    import time
+    import httpx
+    from opentelemetry.proto.trace.v1 import trace_pb2
+    from opentelemetry.proto.common.v1 import common_pb2
+
+    req = trace_pb2.TracesData()
+    rs = req.resource_spans.add()
+    rs.resource.attributes.append(common_pb2.KeyValue(key="service.name", value=common_pb2.AnyValue(string_value=service_name)))
+    ss = rs.scope_spans.add()
+
+    # Root span
+    span1 = ss.spans.add()
+    span1.trace_id = bytes.fromhex("4bf92f3577b34da6a3ce929d0e0e4736")
+    span1.span_id = bytes.fromhex("00f067aa0ba902b7")
+    span1.parent_span_id = b""
+    span1.name = "POST /checkout"
+    span1.kind = trace_pb2.Span.SPAN_KIND_SERVER
+    now_ns = int(time.time() * 1e9)
+    span1.start_time_unix_nano = now_ns - 200_000_000
+    span1.end_time_unix_nano = now_ns
+    span1.status.code = trace_pb2.Status.STATUS_CODE_OK
+
+    # Child span with parent link
+    span2 = ss.spans.add()
+    span2.trace_id = bytes.fromhex("4bf92f3577b34da6a3ce929d0e0e4736")
+    span2.span_id = bytes.fromhex("5fb397be34d23b0f")
+    span2.parent_span_id = bytes.fromhex("00f067aa0ba902b7")
+    span2.name = "process_payment"
+    span2.kind = trace_pb2.Span.SPAN_KIND_INTERNAL
+    span2.start_time_unix_nano = now_ns - 150_000_000
+    span2.end_time_unix_nano = now_ns - 50_000_000
+    span2.status.code = trace_pb2.Status.STATUS_CODE_OK
+
+    payload = req.SerializeToString()
+    backend_url = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+    res = httpx.post(
+        f"{backend_url}/v1/traces",
+        content=payload,
+        headers={
+            "x-microinsight-api-key": api_key,
+            "content-type": "application/x-protobuf"
+        },
+        timeout=10.0
+    )
+    if res.status_code == 200:
+        print(json.dumps({"status": "ok", "service_name": service_name}))
+    else:
+        print(json.dumps({"status": "error", "code": res.status_code, "text": res.text}))
+
+
 def main():
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="cmd", required=True)
@@ -445,6 +496,10 @@ def main():
     p_seed.add_argument("member_email")
     p_seed.add_argument("member_pwd")
 
+    p_otlp = subparsers.add_parser("send-otlp")
+    p_otlp.add_argument("api_key")
+    p_otlp.add_argument("--service", default="ecommerce-checkout")
+
     args = parser.parse_args()
 
     if args.cmd == "clear-outbox":
@@ -463,6 +518,8 @@ def main():
         asyncio.run(cmd_cleanup_by_id(args.org_id, args.org_ids, args.user_ids))
     elif args.cmd == "seed-test-org":
         asyncio.run(cmd_seed_test_org(args.org_name, args.org_slug, args.owner_email, args.owner_pwd, args.member_email, args.member_pwd))
+    elif args.cmd == "send-otlp":
+        cmd_send_otlp(args.api_key, args.service)
 
 
 if __name__ == "__main__":
