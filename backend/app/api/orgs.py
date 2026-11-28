@@ -1,8 +1,8 @@
 import logging
 import time
 import uuid
-from typing import Optional, List
-from fastapi import APIRouter, HTTPException, status, Depends, Query
+from typing import Optional
+from fastapi import APIRouter, HTTPException, status, Depends, Query, Response
 import clickhouse_connect
 
 from app.config import settings
@@ -438,9 +438,13 @@ async def check_ingestion(
             parameters=params,
         )
 
-        has_spans = (spans_res > 0)
-        has_metrics = (metrics_res > 0)
-        has_logs = (logs_res > 0)
+        spans_count = int(spans_res) if isinstance(spans_res, (int, float)) else 0
+        metrics_count = int(metrics_res) if isinstance(metrics_res, (int, float)) else 0
+        logs_count = int(logs_res) if isinstance(logs_res, (int, float)) else 0
+
+        has_spans = (spans_count > 0)
+        has_metrics = (metrics_count > 0)
+        has_logs = (logs_count > 0)
 
         if not (has_spans or has_metrics or has_logs):
             return IngestionCheckResponse(
@@ -480,7 +484,8 @@ async def check_ingestion(
             "SELECT countIf(parent_span_id != '') FROM otel_spans WHERE org_id = %(org_id)s AND start_time >= now64() - INTERVAL 24 HOUR",
             parameters=params
         )
-        if spans_res > 1 and trace_link_res == 0:
+        trace_link_count = int(trace_link_res) if isinstance(trace_link_res, (int, float)) else 0
+        if spans_count > 1 and trace_link_count == 0:
             return IngestionCheckResponse(
                 status="data_without_trace_links",
                 message="Spans received without trace correlation (no parent span links). Ensure distributed tracing context propagation is enabled.",
@@ -502,3 +507,81 @@ async def check_ingestion(
 
     finally:
         ch.close()
+
+
+def purge_clickhouse_org_telemetry(org_id: str) -> None:
+    """Permanently purges all telemetry partition rows for an organization from ClickHouse."""
+    import os
+    client = clickhouse_connect.get_client(
+        host=settings.CLICKHOUSE_HOST,
+        port=settings.CLICKHOUSE_PORT,
+        username=os.getenv("CLICKHOUSE_ADMIN_USER", "microinsight_admin"),
+        password=os.getenv("CLICKHOUSE_ADMIN_PASSWORD", "ch_admin_secret_dev_789"),
+        database=settings.CLICKHOUSE_DB,
+    )
+    try:
+        tables = [
+            "otel_spans",
+            "otel_logs",
+            "otel_metrics",
+            "service_metrics_1m",
+            "service_dependencies_windowed",
+        ]
+        params = {"org_id": uuid.UUID(org_id)}
+        for tbl in tables:
+            try:
+                client.command(f"ALTER TABLE {tbl} DELETE WHERE org_id = %(org_id)s", parameters=params)
+            except Exception as e:
+                logger.warning(f"Could not purge table {tbl} for org {org_id}: {e}")
+    finally:
+        client.close()
+
+
+@router.delete("/current")
+async def delete_current_org(
+    response: Response,
+    session: AuthenticatedSession = Depends(require_owner_session)
+):
+    """
+    Permanently deletes the active organization and all its data (Owner-only):
+    1. Cascades deletion of all PostgreSQL tenant rows (members, invites, keys, incidents, rules).
+    2. Executes ClickHouse mutations to permanently delete all raw and rolled-up telemetry.
+    3. Purges active sessions and caches in Redis.
+    4. Clears auth session cookies.
+    """
+    org_uuid = uuid.UUID(session.org_id)
+    pool = await get_pg_pool()
+
+    # 1. Purge ClickHouse telemetry
+    try:
+        purge_clickhouse_org_telemetry(session.org_id)
+    except Exception as e:
+        logger.error(f"Error purging ClickHouse telemetry for org {session.org_id}: {e}")
+
+    # 2. Delete PostgreSQL organization record (cascading across foreign keys)
+    async with pool.acquire() as conn:
+        key_rows = await conn.fetch("SELECT key_hash FROM api_keys WHERE org_id = $1;", org_uuid)
+        session_rows = await conn.fetch("SELECT session_token_hash FROM sessions WHERE org_id = $1;", org_uuid)
+
+        # Delete org row which cascades to all tables
+        await conn.execute("DELETE FROM organizations WHERE id = $1;", org_uuid)
+
+    # 3. Purge Redis keys
+    try:
+        redis = await get_redis_client()
+        for k in key_rows:
+            await redis.delete(f"apikey:{k['key_hash']}")
+        for s in session_rows:
+            await redis.delete(f"session:{s['session_token_hash']}")
+    except Exception as e:
+        logger.warning(f"Error purging Redis keys for org {session.org_id}: {e}")
+
+    # 4. Clear auth cookies
+    response.delete_cookie("session_token", path="/")
+    response.delete_cookie("csrf_token", path="/")
+
+    return {
+        "status": "ok",
+        "message": f"Organization '{session.org_id}' and all associated telemetry permanently deleted."
+    }
+

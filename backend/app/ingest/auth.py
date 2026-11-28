@@ -110,7 +110,7 @@ async def check_rate_limit(key_hash: str) -> None:
     pipe.incr(cache_key)
     pipe.expire(cache_key, 2)
     results = await pipe.execute()
-    
+
     current_count = results[0]
     if current_count > settings.INGEST_RATE_LIMIT_RPS:
         raise HTTPException(

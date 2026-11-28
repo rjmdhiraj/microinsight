@@ -76,6 +76,20 @@ async def create_test_session(org_id: str) -> str:
     return token
 
 
+def _to_utc_dt(val):
+    if isinstance(val, str):
+        try:
+            dt = datetime.fromisoformat(val)
+        except ValueError:
+            dt = datetime.strptime(val, "%Y-%m-%d %H:%M:%S")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    if isinstance(val, datetime) and val.tzinfo is None:
+        return val.replace(tzinfo=timezone.utc)
+    return val
+
+
 def insert_spans(span_rows):
     """Bulk insert span dicts into otel_spans as microinsight_ingest."""
     ch_ingest = get_ch_client(user="microinsight_ingest")
@@ -83,7 +97,7 @@ def insert_spans(span_rows):
     for s in span_rows:
         data.append([
             uuid.UUID(s["org_id"]),
-            s["start_time"],
+            _to_utc_dt(s["start_time"]),
             s["service_name"],
             s.get("status_code", "OK"),
             s["trace_id"],
@@ -91,7 +105,7 @@ def insert_spans(span_rows):
             s.get("parent_span_id", ""),
             s.get("span_name", "test_op"),
             s.get("span_kind", "INTERNAL"),
-            s.get("end_time", s["start_time"]),
+            _to_utc_dt(s.get("end_time", s["start_time"])),
             s.get("duration_ns", 50_000_000),
             s.get("status_message", ""),
             s.get("attributes", {}),
@@ -115,12 +129,13 @@ def insert_logs(log_rows):
     ch_ingest = get_ch_client(user="microinsight_ingest")
     data = []
     for l in log_rows:
+        ts = _to_utc_dt(l["timestamp"])
         data.append([
             uuid.UUID(l["org_id"]),
-            l["timestamp"],
+            ts,
             l["service_name"],
             l.get("severity_number", 9),
-            l.get("observed_timestamp", l["timestamp"]),
+            _to_utc_dt(l.get("observed_timestamp", l["timestamp"])),
             l.get("trace_id", ""),
             l.get("span_id", ""),
             l.get("severity_text", "INFO"),
@@ -148,7 +163,7 @@ def insert_metrics(metric_rows):
     for m in metric_rows:
         data.append([
             uuid.UUID(m["org_id"]),
-            m["timestamp"],
+            _to_utc_dt(m["timestamp"]),
             m["metric_name"],
             m["service_name"],
             float(m["value"]),

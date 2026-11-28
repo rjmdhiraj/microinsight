@@ -26,14 +26,16 @@ import pytest_asyncio
 import asyncpg
 import clickhouse_connect
 
+from tests.conftest import resolve_host
+
 _env_vals = dotenv_values(Path(__file__).resolve().parent.parent / ".env")
-POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
+POSTGRES_HOST = resolve_host(os.getenv("POSTGRES_HOST", "127.0.0.1"))
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 POSTGRES_DB = os.getenv("POSTGRES_DB", "microinsight")
 POSTGRES_APP_PASSWORD = _env_vals.get("POSTGRES_APP_PASSWORD") or os.getenv("POSTGRES_APP_PASSWORD", "app_secure_pass_dev_456")
 POSTGRES_SUPER_PASSWORD = _env_vals.get("POSTGRES_PASSWORD") or os.getenv("POSTGRES_SUPER_PASSWORD", "postgres_superuser_secret_dev")
 
-CLICKHOUSE_HOST = os.getenv("CLICKHOUSE_HOST", "clickhouse")
+CLICKHOUSE_HOST = resolve_host(os.getenv("CLICKHOUSE_HOST", "127.0.0.1"))
 CLICKHOUSE_PORT = int(os.getenv("CLICKHOUSE_PORT", "8123"))
 CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "microinsight_worker")
 CLICKHOUSE_PASSWORD = _env_vals.get("CLICKHOUSE_WORKER_PASSWORD") or os.getenv("CLICKHOUSE_WORKER_PASSWORD", "ch_worker_secret_dev_ghi")

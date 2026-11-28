@@ -220,7 +220,7 @@ async def dispatch_incident_alerts(
     sev_order = {"critical": 3, "high": 2, "medium": 1, "low": 0}
     inc_sev_level = sev_order.get(str(inc["severity"]).lower(), 1)
 
-    results = []
+    results: List[Dict[str, Any]] = []
 
     for pol in policies:
         pol_thresh_level = sev_order.get(str(pol["severity_threshold"]).lower(), 2)
@@ -284,7 +284,7 @@ async def check_and_dispatch_escalations(
     incidents strictly DO NOT trigger escalations.
     """
     now_utc = now or datetime.now(timezone.utc)
-    results = []
+    results: List[Dict[str, Any]] = []
     sev_order = {"critical": 3, "high": 2, "medium": 1, "low": 0}
 
     # Discover active tenants via SECURITY DEFINER function to respect RLS

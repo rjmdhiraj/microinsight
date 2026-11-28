@@ -1,6 +1,6 @@
 import re
 import urllib.parse
-from typing import Dict, Any, Tuple
+from typing import Dict, Any
 
 # Major Industry Identifier (MII) Issuer Prefixes for PANs:
 # Visa: 4xxx (13 or 16 digits)
@@ -81,7 +81,7 @@ def scrub_url_query_parameters(url: str) -> str:
         parsed = urllib.parse.urlsplit(url)
         if not parsed.query:
             return url
-        
+
         query_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
         scrubbed_pairs = []
         for k, v in query_pairs:
@@ -89,7 +89,7 @@ def scrub_url_query_parameters(url: str) -> str:
                 scrubbed_pairs.append((k, "[REDACTED]"))
             else:
                 scrubbed_pairs.append((k, redact_pan_in_string(v)))
-        
+
         new_query = urllib.parse.urlencode(scrubbed_pairs, safe="[]")
         return urllib.parse.urlunsplit((
             parsed.scheme,
@@ -124,39 +124,39 @@ def redact_and_truncate_attributes(attributes: Dict[str, Any]) -> Dict[str, str]
        - Truncate attribute string values to 512 bytes max
     """
     cleaned: Dict[str, str] = {}
-    
+
     # Process up to 32 items
     for i, (key, raw_val) in enumerate(attributes.items()):
         if i >= 32:
             break
-        
+
         # Drop nested dicts / lists if non-primitive
         if isinstance(raw_val, (dict, list)):
             continue
-        
+
         val_str = str(raw_val)
         lower_key = key.lower()
-        
+
         # 1. Sensitive key-name match
         if SENSITIVE_KEY_PATTERN.search(lower_key):
             cleaned[key] = "[REDACTED]"
             continue
-        
+
         # 2. URL scrubbing
         if lower_key in ("http.url", "url.full", "url.query") or "url" in lower_key:
             val_str = scrub_url_query_parameters(val_str)
-        
+
         # 3. DB statement scrubbing
         if lower_key in ("db.statement", "db.query.text"):
             val_str = scrub_db_statement(val_str)
-        
+
         # 4. PAN redaction in value
         val_str = redact_pan_in_string(val_str)
-        
+
         # 5. Post-redaction truncation (max 512 bytes)
         if len(val_str.encode("utf-8")) > 512:
             val_str = val_str[:512]
-        
+
         cleaned[key] = val_str
-        
+
     return cleaned

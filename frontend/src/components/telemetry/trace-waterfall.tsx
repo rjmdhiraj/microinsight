@@ -369,7 +369,7 @@ export function TraceWaterfall({ initialTraceId, initialTimeRange, onNavigateToL
           <GitCommit className="w-8 h-8 text-[var(--color-text-tertiary)] mx-auto" />
           <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">No Trace Loaded</h3>
           <p className="text-xs text-[var(--color-text-secondary)]">
-            Enter a trace identifier above or click "Trace" on any log row to inspect its execution tree.
+            Enter a trace identifier above or click &quot;Trace&quot; on any log row to inspect its execution tree.
           </p>
         </div>
       )}

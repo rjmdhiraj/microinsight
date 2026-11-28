@@ -4,7 +4,6 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
 import clickhouse_connect
-from clickhouse_connect.driver.exceptions import DatabaseError
 
 from app.config import settings
 from app.schemas.services import ServiceItem, ServiceDetail, ServiceListResponse, ServiceStatus
@@ -84,7 +83,7 @@ class TelemetryQueryService:
         """
         now = datetime.now(timezone.utc)
         if window_end is None:
-            window_end = now
+            window_end = now + timedelta(seconds=60)
         if window_start is None:
             window_start = window_end - timedelta(hours=1)
 
@@ -201,7 +200,7 @@ class TelemetryQueryService:
         """
         now = datetime.now(timezone.utc)
         if window_end is None:
-            window_end = now
+            window_end = now + timedelta(seconds=60)
         if window_start is None:
             window_start = window_end - timedelta(hours=1)
 
@@ -276,7 +275,7 @@ class TelemetryQueryService:
         """Fetches single service details, callers, and dependencies."""
         now = datetime.now(timezone.utc)
         if window_end is None:
-            window_end = now
+            window_end = now + timedelta(seconds=60)
         if window_start is None:
             window_start = window_end - timedelta(hours=1)
 
@@ -440,7 +439,7 @@ class TelemetryQueryService:
     ) -> LogListResponse:
         now = datetime.now(timezone.utc)
         if end_time is None:
-            end_time = now
+            end_time = now + timedelta(seconds=60)
         if start_time is None:
             delta = timedelta(days=7) if time_range == "7d" else (
                 timedelta(hours=24) if time_range == "24h" else (
@@ -547,7 +546,7 @@ class TelemetryQueryService:
 
         now = datetime.now(timezone.utc)
         if end_time is None:
-            end_time = now
+            end_time = now + timedelta(seconds=60)
         if start_time is None:
             delta = timedelta(days=7) if time_range == "7d" else (
                 timedelta(days=30) if time_range == "30d" else timedelta(hours=24)
@@ -676,7 +675,7 @@ class TelemetryQueryService:
     ) -> MetricListResponse:
         now = datetime.now(timezone.utc)
         if end_time is None:
-            end_time = now
+            end_time = now + timedelta(seconds=60)
         if start_time is None:
             delta = timedelta(days=7) if time_range == "7d" else (
                 timedelta(hours=24) if time_range == "24h" else (

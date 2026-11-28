@@ -8,15 +8,13 @@ RBAC Rules:
 - SSRF protection is validated on creation and dispatch.
 """
 
-import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 import asyncpg
-import redis.asyncio as aioredis
 
 from app.core.auth import get_current_session, AuthenticatedSession, tenant_transaction
 from app.core.encryption import (
@@ -32,7 +30,6 @@ from app.schemas.alerts import (
     DestinationUpdateRequest,
     DestinationResponse,
     PolicyCreateRequest,
-    PolicyUpdateRequest,
     PolicyResponse,
     AlertTestRequest,
     AlertTestResponse,

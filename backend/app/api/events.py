@@ -13,10 +13,8 @@ import logging
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-import asyncpg
-import redis.asyncio as aioredis
 
-from app.config import settings, is_deployed_environment
+from app.config import is_deployed_environment
 from app.ingest.auth import hash_api_key, check_rate_limit, get_redis_client, get_pg_pool, AuthenticatedTenant
 from app.schemas.events import DeploymentEventRequest, DeploymentEventResponse
 

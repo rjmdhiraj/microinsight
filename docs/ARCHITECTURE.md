@@ -980,3 +980,52 @@ MicroInsight/
 | **Cold-Start Outlier Poisoning** | Insufficient metric history producing high false positive rates. | Minimum threshold of 180 sample buckets ($3\text{ hours}$) and per-metric volume/magnitude gates before statistical baseline activates. Static rule fallback applies during warmup. |
 | **Caller-Originated Failure Misclassification** | Callee blamed for caller-initiated errors (malformed requests, retry storm). | Documented limitation & mitigation: Engine inspects HTTP 4xx vs 5xx ratios and caller request volume spikes ($Z > 3.5$); caps callee confidence below 0.40 (*"Further investigation required"*) and elevates the upstream flooding caller as the incident root cause candidate. |
 | **Tenant Data Leakage** | Compromised user or SQL injection exposing cross-tenant telemetry. | Three-tier isolation: Server-side gateway stamping, mandatory parameterized query service (no raw SQL), and PostgreSQL `FORCE ROW LEVEL SECURITY`. |
+
+---
+
+## 14. Hardening & Release Architecture (Production Readiness)
+
+### 14.1 Production vs Development Compose Decoupling
+To guarantee a minimal, secure attack surface in production environments, development and demonstration services are strictly decoupled:
+- **`docker-compose.yml` (Production Baseline)**:
+  - Contains strictly core infrastructure: `postgres`, `clickhouse`, `redis`, `migrate`, `backend`, `worker`, `frontend`, and `otel-collector`.
+  - Zero mock services, synthetic load generators, demo stacks, or unauthenticated developer mail catchers.
+  - Deployed startup checks refuse to boot if default development passwords or unauthenticated ClickHouse default users are detected.
+- **`docker-compose.dev.yml` (Development & Evaluation Overlay)**:
+  - Contains developer support containers: `mailpit` (SMTP testing UI), `alert-receiver` (webhook verification sink), `flagd` (OpenFeature evaluations), `demo-app`, `demo-frontend`, and `demo-loadgenerator`.
+  - Applied via `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
+
+### 14.2 Database Security & Hardening Boundaries
+- **ClickHouse Role Boundaries & Default User Lockdown**:
+  - Default ClickHouse user (`default`) is strictly disabled or password-protected via `/etc/clickhouse-server/users.d/disable_default_user.xml` with local loopback restrictions.
+  - Three least-privilege analytical roles:
+    - `microinsight_ingest`: `INSERT` privileges only on `otel_spans`, `otel_logs`, `otel_metrics`.
+    - `microinsight_worker`: `SELECT` on raw telemetry; `INSERT` and `SELECT` on windowed rollup tables (`service_dependencies_windowed`, `service_metrics_1m`); backup read/write disk access.
+    - `microinsight_app`: Strict read-only `SELECT` with server-enforced resource constraints: `max_execution_time=10s`, `max_memory_usage=1GB`, `max_rows_to_read=5M`, and `max_concurrent_queries_for_user=20`.
+- **PostgreSQL Multi-Tenant RLS Enforcement**:
+  - `FORCE ROW LEVEL SECURITY` enforced on all 13 tenant tables.
+  - Application runtime connects strictly as unprivileged `microinsight_app` role; schema migrations execute under isolated `microinsight_migrator` role.
+  - Every application query sets `app.current_org_id` within a transaction. Queries without an active tenant context yield zero rows.
+
+### 14.3 Backup & Disaster Recovery Architecture
+- **PostgreSQL**:
+  - Point-in-time recovery via continuous WAL archiving or hourly `pg_dump` snapshots.
+  - Restore preserves all table ownership, indices, foreign keys, and RLS security flags (`relrowsecurity=true`, `relforcerowsecurity=true`).
+  - Target SLA: **RPO $\le 1\text{ hour}$** (5 minutes with continuous WAL archiving), **RTO $\le 15\text{ minutes}$**.
+- **ClickHouse**:
+  - Native atomic backups via `BACKUP DATABASE microinsight_telemetry TO Disk('default', 'backups/...')`.
+  - Restores with schema and data synchronization across MergeTree tables.
+  - Target SLA: **RPO $\le 24\text{ hours}$**, **RTO $\le 30\text{ minutes}$**.
+
+### 14.4 Organization Data Deletion Architecture
+- Complete tenant erasure workflow (`DELETE /api/v1/orgs/current`) complying with GDPR Right-to-be-Forgotten:
+  1. Verifies Owner authorization and CSRF protection.
+  2. Executes transactional PostgreSQL cascading deletion removing all tenant entities, configurations, incidents, evidence, invitations, sessions, and memberships.
+  3. Executes asynchronous ClickHouse mutations (`ALTER TABLE ... DELETE WHERE org_id = ...`) across all raw and aggregated telemetry tables.
+  4. Purges all cached Redis API keys and active user session tokens.
+
+### 14.5 Performance Envelope & Empirical Verification
+- **Ingestion Scalability**: Verified sustained throughput of $\sim 1,000\text{ spans/sec}$ (tested at 965 spans/sec sustained over 14,500 spans, p50=8.68ms, p95=17.02ms, 0% failure).
+- **Concurrency**: 30 concurrent simulated dashboard users executing 79.0 QPS (p50=39.76ms, p95=170.06ms).
+- **Spike Resilience**: 5x burst surge ($5,000\text{ spans/sec}$ / 66,600 spans) absorbed with bounded memory growth (+14.73MB peak) and clean drain back to baseline without OOM crashes.
+- **Rollup Performance**: 10,000 spans aggregated in 57ms ($\sim 176,000\text{ spans/sec}$ aggregation rate).

@@ -1,14 +1,11 @@
-import json
 import logging
 from dataclasses import dataclass
 from typing import Optional, AsyncGenerator
 from contextlib import asynccontextmanager
 from fastapi import Request, HTTPException, status, Cookie, Depends
 import asyncpg
-import redis.asyncio as aioredis
-from app.config import settings
 from app.core.security import hash_token
-from app.ingest.auth import get_pg_pool, get_redis_client
+from app.ingest.auth import get_pg_pool
 
 logger = logging.getLogger("microinsight.core.auth")
 

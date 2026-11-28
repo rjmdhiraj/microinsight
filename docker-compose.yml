@@ -36,6 +36,8 @@ services:
     volumes:
       - ./infra/clickhouse/init_db.sql:/docker-entrypoint-initdb.d/01_init_db.sql:ro
       - ./infra/clickhouse/init_users.sh:/docker-entrypoint-initdb.d/02_init_users.sh:ro
+      - ./infra/clickhouse/disable_default_user.xml:/etc/clickhouse-server/users.d/disable_default_user.xml:ro
+      - ./infra/clickhouse/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro
       - clickhouse-data:/var/lib/clickhouse
     healthcheck:
       test: [ "CMD", "wget", "--spider", "-q", "http://localhost:8123/ping" ]
@@ -94,7 +96,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      ENVIRONMENT: development
+      ENVIRONMENT: ${ENVIRONMENT:-production}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_USER: microinsight_app
@@ -112,9 +114,9 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
-      SMTP_HOST: mailpit
-      SMTP_PORT: 1025
-      SMTP_USE_TLS: "false"
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
       SMTP_FROM: alerts@microinsight.io
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
@@ -163,9 +165,9 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
       ALERT_ENCRYPTION_KEY: ${ALERT_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
-      SMTP_HOST: mailpit
-      SMTP_PORT: 1025
-      SMTP_USE_TLS: "false"
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
       SMTP_FROM: alerts@microinsight.io
     volumes:
       - ./ai-engine/engine:/app/engine:ro
@@ -175,27 +177,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  alert-receiver:
-    image: python:3.12-slim
-    container_name: microinsight-alert-receiver
-    restart: unless-stopped
-    command: [ "python", "/app/receiver.py" ]
-    environment:
-      WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-demo_webhook_signing_secret_12345}
-      PORT: 80
-    volumes:
-      - ./infra/alert-receiver/receiver.py:/app/receiver.py:ro
-    ports:
-      - "127.0.0.1:9999:80"
-
-  mailpit:
-    image: axllent/mailpit:v1.23
-    container_name: microinsight-mailpit
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8025:8025"
-      - "127.0.0.1:1025:1025"
 
   frontend:
     build:
@@ -220,7 +201,7 @@ services:
       - ./infra/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
       - ./infra/logs:/var/log/demo:ro
     environment:
-      TEST_INGEST_API_KEY: ${TEST_INGEST_API_KEY:?}
+      TEST_INGEST_API_KEY: ${TEST_INGEST_API_KEY:-}
     ports:
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:4318:4318"

@@ -7,8 +7,8 @@ PNPM ?= $(shell command -v pnpm 2>/dev/null || echo "/Users/rajatmalik/.gemini/a
 
 up:
 	@if command -v docker >/dev/null 2>&1; then \
-		echo "Starting MicroInsight stack via Docker Compose..."; \
-		docker compose up -d; \
+		echo "Starting MicroInsight stack via Docker Compose (with dev overlay)..."; \
+		docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d; \
 	else \
 		echo "ERROR: Docker is not installed or not in PATH (docker command not found)."; \
 		echo "Please install Docker Desktop or Colima to run the containerized stack."; \

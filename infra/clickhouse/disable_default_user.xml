@@ -1,0 +1,12 @@
+<clickhouse>
+  <users>
+    <default>
+      <!-- Require strong SHA-256 password for default user to prevent unauthenticated access -->
+      <password_sha256_hex>b9d7ef117dfd56075c3ef27c5bb6f4f141bf8fbf4c3b6dd565a4e5170d4f5fd8</password_sha256_hex>
+      <networks>
+        <ip>127.0.0.1</ip>
+        <ip>::1</ip>
+      </networks>
+    </default>
+  </users>
+</clickhouse>

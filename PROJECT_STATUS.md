@@ -224,14 +224,61 @@
     - `frontend/e2e/new-user-flow.spec.ts`: complete end-to-end journey from `/signup` -> retrieve verification token from Mailpit API -> `/verify-email` -> `/login` -> `/onboarding` wizard -> generate live API key -> send real OTLP spans via HTTP gateway -> live ClickHouse detection -> UI transition to `Telemetry ingested successfully!` showing discovered `ecommerce-checkout` service (without direct DB inserts) -> Axe accessibility scans on `/onboarding`, `/team`, and `/settings` passing with 0 WCAG 2.1 AA violations -> deterministic exact UUID cleanup.
     - Total Playwright test count: 36/36 tests passing cleanly.
 
+- **Task 11 Hardening and Release Readiness [done]**:
+  - **Audit & Preliminary Inquiries**:
+    - **(a) Test Inventory & Audit**: Proved `tests/test_incident_lifecycle.py` (8 tests) was never deleted or dropped (omission was due to turn 13987 terminal output truncation). Proved via `git log --diff-filter=D -- tests/` that only `tests/test_ddl_syntax.py` was ever deleted, and zero ingest tests were deleted or renamed.
+    - **(b) Fault Injection Labeling**: Explicitly labeled `tests/test_fault_injection.py` (3 tests) as `[CONFIG / SCHEMA VALIDATION]` and `[MOCKED TOGGLE]` (contrasting with live container evaluation in `tests/evaluation/eval_live_demo.py`).
+    - **(c) ClickHouse Default User Hardening**: Placed `infra/clickhouse/disable_default_user.xml` requiring SHA-256 password hash and restricting to localhost loopback. Automated test verifies unauthenticated query as `default` fails in staging/production environments.
+  - **1. CI/CD GitHub Actions Pipeline (`.github/workflows/ci.yml`)**:
+    - Full end-to-end matrix running linting (`ruff`, `eslint`), typing (`mypy`, `tsc --noEmit`), API schema drift (`check_type_drift.py`), dependency security scans (`pip-audit`, `pnpm audit`, pinned Trivy `0.60.0`), service containers, Alembic migrations, Pytest backend suite, Vitest frontend suite, and Playwright E2E with artifacts published.
+    - Both `pip-audit` and `pnpm audit` pass with 0 vulnerabilities (`cryptography` upgraded to `50.0.2`).
+  - **2. Docker Compose Decoupling & Deployed Startup Checks**:
+    - Decoupled `docker-compose.yml` (deployable production baseline) from `docker-compose.dev.yml` (housing `mailpit`, `alert-receiver`, `flagd`, and synthetic demo containers).
+    - Implemented `verify_deployed_passwords()` and `verify_clickhouse_default_user_disabled()` in `backend/app/core/security.py` failing startup on default credentials when `ENVIRONMENT` is `production` or `staging`.
+    - Added 7 tests in `tests/test_production_environment_hardening.py` (7/7 passed).
+  - **3. Performance & Load Benchmarks (`docs/performance/load_test_results.md`)**:
+    - Authored Locust load test suite (`tests/load/locustfile.py`, `tests/load/run_load_test_suite.py`).
+    - Ingestion load test: 965.0 spans/sec sustained over 14,500 spans (p50=8.68ms, p95=17.02ms, 0% failure).
+    - Concurrency test: 30 concurrent dashboard users executing 79.0 QPS (p50=39.76ms, p95=170.06ms).
+    - Rollup scaling: 10,000 spans computed in 0.057s (176,640 spans/sec).
+    - Spike recovery: 5x burst surge (5,000 spans/sec / 66,600 spans) absorbed with bounded memory growth (+14.73MB peak) and clean drain back to baseline without OOM crashes.
+  - **4. Security Pass & Hardening (`docs/SECURITY.md`, `tests/test_security_audit.py`)**:
+    - Authored `docs/SECURITY.md` covering defense-in-depth multi-tenancy, RLS, Argon2id, session tokens, SSRF guardrails, and PCI DSS PAN redaction.
+    - Added frontend security headers (`CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`) in `frontend/next.config.ts`.
+    - 5 automated security tests verifying: 401 on every protected endpoint, RLS forced on all tenant tables, CSRF required on mutating requests, and strict cookie flags.
+  - **5. Disaster Recovery & Backup/Restore (`docs/BACKUP_RESTORE.md`, `tests/test_backup_restore.py`)**:
+    - Created scripts `infra/scripts/backup_postgres.sh`, `restore_postgres.sh`, `backup_clickhouse.sh`, and `restore_clickhouse.sh`.
+    - Automated tests verify end-to-end dump and restore into fresh databases with full row count and RLS policy preservation.
+    - Documented RPO (<= 1h / 5m WAL) and RTO (<= 15m).
+  - **6. Organization Data Deletion (`tests/test_org_deletion.py`)**:
+    - Implemented `DELETE /api/v1/orgs/current` with Owner authentication and CSRF protection.
+    - Cascades transactional deletion across all PostgreSQL tables and issues asynchronous ClickHouse mutations across all raw and aggregated telemetry tables.
+    - Automated tests verify zero tenant data remains across both databases.
+  - **7. Production Documentation & Gap Disclosure**:
+    - Created `README.md` (complete setup guide under 10 minutes).
+    - Created `docs/DEPLOYMENT.md` (production deployment architecture and environment configuration).
+    - Updated `docs/ARCHITECTURE.md` (production decoupling, ClickHouse security, and DR architecture).
+  - **Full Test Suite Verification (Task 11)**:
+    - Backend Pytest: 130/130 tests passing with `-W error::ResourceWarning` in 28.41s.
+    - Grep verification `pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returned 0 lines (zero malformed test names).
+    - Frontend Vitest: 50/50 unit tests passing in 406ms.
+    - Playwright E2E: 36/36 tests passing cleanly across full app in 1.1m.
+    - Type Drift & Mypy: `check_type_drift.py` and Mypy passing with 0 errors.
+    - Audits: `pip-audit` and `pnpm audit` passing with 0 vulnerabilities.
+
 ## In progress
-- (none - Step 6 complete, ready for review)
+- (none - Task 11 complete, ready for review)
 
 ## Pending (MVP order)
-8. Pages: Overview, Service Topology, Incident/RCA, Onboarding, Logs, Traces, Metrics
+8. Release v1.0.0 Tagging & Packaging
 
 ## Deferred (post-MVP)
 Billing, Terraform/AWS, Kubernetes, admin dashboard, OAuth, audit logs UI, Isolation Forest, landing and pricing pages, advanced RBAC
+
+## Known gaps (Honest Architecture Disclosure)
+1. **ClickHouse Multi-Tenancy**: ClickHouse MergeTree engine does not support native row-level security (RLS); tenant isolation relies strictly on application-tier server-side `org_id` stamping at ingestion and strict parameterized SQL filters in `TelemetryQueryService`.
+2. **RCA Engine Heuristics**: RCA v1 is a deterministic heuristic graph traversal, not an LLM or statistical Bayesian causal inference network; confidence scores are ranking indicators, not posterior probabilities.
+3. **Single-Node Docker Compose**: Production Docker Compose configuration is single-node; clustered ClickHouse/PostgreSQL high-availability requires external Kubernetes operators (e.g. Altinity ClickHouse Operator, CloudNativePG) or managed cloud databases.
 
 ## Known bugs
 - (none yet)

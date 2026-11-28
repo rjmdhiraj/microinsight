@@ -2,7 +2,7 @@
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional
+from typing import List
 
 logger = logging.getLogger("microinsight.lifecycle")
 

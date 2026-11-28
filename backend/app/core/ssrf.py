@@ -25,10 +25,9 @@ Security guarantees:
 import asyncio
 import ipaddress
 import logging
-import re
 import socket
 import ssl
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("microinsight.core.ssrf")
@@ -200,7 +199,7 @@ def validate_destination_url(url: str, destination_type: str = "webhook") -> Tup
                 raise SSRFProtectionError(f"Hostname '{hostname}' resolved to blocked private address '{ip_str}'")
             resolved_ips.append(ip_str)
 
-        validated_ip_str = resolved_ips[0]
+        validated_ip_str = str(resolved_ips[0])
 
     return url, hostname, port, validated_ip_str
 

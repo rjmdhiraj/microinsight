@@ -4,7 +4,9 @@ set -e
 clickhouse-client -n <<-EOSQL
     CREATE USER IF NOT EXISTS microinsight_admin IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_ADMIN_PASSWORD}';
     GRANT ALL ON microinsight_telemetry.* TO microinsight_admin WITH GRANT OPTION;
-    GRANT CREATE USER, ALTER USER, DROP USER, ROLE ADMIN, SHOW USERS, CREATE DATABASE, DROP DATABASE ON *.* TO microinsight_admin WITH GRANT OPTION;
+    GRANT CREATE USER, ALTER USER, DROP USER, ROLE ADMIN, SHOW USERS, CREATE DATABASE, DROP DATABASE, CREATE TABLE, DROP TABLE, INSERT, SELECT, ALTER ON *.* TO microinsight_admin WITH GRANT OPTION;
+    GRANT BACKUP ON microinsight_telemetry.* TO microinsight_admin;
+    GRANT WRITE ON DISK, READ ON DISK, WRITE ON FILE, READ ON FILE TO microinsight_admin;
     GRANT SELECT ON system.users, SELECT ON system.grants TO microinsight_admin;
 
     CREATE USER IF NOT EXISTS microinsight_ingest IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_INGEST_PASSWORD}';

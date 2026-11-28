@@ -2,12 +2,8 @@ import json
 import logging
 import uuid
 import ipaddress
-from datetime import datetime, timezone, timedelta
-from typing import Optional
-from fastapi import APIRouter, Request, Response, HTTPException, status, Depends, Cookie
-import redis.asyncio as aioredis
+from fastapi import APIRouter, Request, Response, HTTPException, status, Depends
 
-from app.config import settings, is_deployed_environment
 from app.core.security import hash_password, verify_password, generate_token, hash_token
 from app.core.auth import get_current_session, AuthenticatedSession
 from app.ingest.auth import get_pg_pool, get_redis_client

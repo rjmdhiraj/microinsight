@@ -48,8 +48,10 @@ from app.notifications.dispatcher import (
 from app.notifications.email import email_service
 from app.ingest.auth import get_redis_client
 
+from tests.conftest import resolve_host
+
 _env_vals = dotenv_values(Path(__file__).resolve().parent.parent / ".env")
-POSTGRES_HOST = os.getenv("POSTGRES_HOST", "postgres")
+POSTGRES_HOST = resolve_host(os.getenv("POSTGRES_HOST", "127.0.0.1"))
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 POSTGRES_DB = os.getenv("POSTGRES_DB", "microinsight")
 POSTGRES_APP_PASSWORD = _env_vals.get("POSTGRES_APP_PASSWORD") or os.getenv("POSTGRES_APP_PASSWORD", "app_secure_pass_dev_456")

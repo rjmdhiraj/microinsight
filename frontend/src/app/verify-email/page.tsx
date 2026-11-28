@@ -15,16 +15,6 @@ function VerifyEmailContent() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const rawToken = searchParams.get("token");
-    if (rawToken) {
-      setToken(rawToken);
-      // Immediately scrub sensitive token from browser address bar / history
-      scrubParamFromUrlHistory("token");
-      verifyToken(rawToken);
-    }
-  }, [searchParams]);
-
   const verifyToken = async (tok: string) => {
     if (!tok.trim()) return;
     setIsPending(true);
@@ -43,6 +33,16 @@ function VerifyEmailContent() {
       setIsPending(false);
     }
   };
+
+  useEffect(() => {
+    const rawToken = searchParams.get("token");
+    if (rawToken) {
+      setToken(rawToken);
+      // Immediately scrub sensitive token from browser address bar / history
+      scrubParamFromUrlHistory("token");
+      verifyToken(rawToken);
+    }
+  }, [searchParams]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();

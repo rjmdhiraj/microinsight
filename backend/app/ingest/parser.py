@@ -1,6 +1,6 @@
 import time
 from datetime import datetime, timezone
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
@@ -220,7 +220,7 @@ def parse_otlp_metrics(data: bytes, org_id: str) -> List[Dict[str, Any]]:
         for scope_metric in resource_metric.scope_metrics:
             for metric in scope_metric.metrics:
                 metric_name = metric.name
-                
+
                 # Check gauge or sum or summary
                 data_type = metric.WhichOneof("data")
                 data_points = []
@@ -228,7 +228,7 @@ def parse_otlp_metrics(data: bytes, org_id: str) -> List[Dict[str, Any]]:
                     data_points = metric.gauge.data_points
                 elif data_type == "sum":
                     data_points = metric.sum.data_points
-                
+
                 for dp in data_points:
                     dp_val = dp.as_double if dp.WhichOneof("value") == "as_double" else float(dp.as_int)
                     ts_str = format_timestamp_ms(dp.time_unix_nano)

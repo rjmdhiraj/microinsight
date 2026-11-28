@@ -3,7 +3,7 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from email.message import EmailMessage as PyEmailMessage
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, cast
 import aiosmtplib
 
 from app.config import settings, is_deployed_environment
@@ -68,7 +68,7 @@ class SMTPEmailProvider(BaseEmailProvider):
         message.set_content(msg.body)
 
         try:
-            send_kwargs = {
+            send_kwargs: Dict[str, Any] = {
                 "hostname": self.host,
                 "port": self.port,
                 "start_tls": self.use_tls,
@@ -78,7 +78,7 @@ class SMTPEmailProvider(BaseEmailProvider):
                 send_kwargs["username"] = self.user
                 send_kwargs["password"] = self.password
 
-            await aiosmtplib.send(message, **send_kwargs)
+            await aiosmtplib.send(message, **send_kwargs)  # type: ignore[arg-type]
             logger.info(f"Live SMTP email dispatched to {msg.to_email} via {self.host}:{self.port}")
 
             # In non-deployed environments, record in mock_outbox & Redis for test assertion visibility
@@ -86,7 +86,7 @@ class SMTPEmailProvider(BaseEmailProvider):
                 self.mock_outbox.append(msg)
                 try:
                     redis = await get_redis_client()
-                    await redis.rpush(
+                    await cast(Any, redis.rpush(
                         "mock_email_outbox",
                         json.dumps({
                             "to_email": msg.to_email,
@@ -94,7 +94,7 @@ class SMTPEmailProvider(BaseEmailProvider):
                             "body": msg.body,
                             "token": msg.token,
                         })
-                    )
+                    ))
                 except Exception:
                     pass
 
@@ -117,7 +117,7 @@ class MockOutboxEmailProvider(BaseEmailProvider):
             self.mock_outbox.append(msg)
             try:
                 redis = await get_redis_client()
-                await redis.rpush(
+                await cast(Any, redis.rpush(
                     "mock_email_outbox",
                     json.dumps({
                         "to_email": msg.to_email,
@@ -125,7 +125,7 @@ class MockOutboxEmailProvider(BaseEmailProvider):
                         "body": msg.body,
                         "token": msg.token,
                     })
-                )
+                ))
             except Exception as e:
                 logger.warning(f"Could not persist email to Redis test outbox: {e}")
             print(f"[EMAIL OUTBOX] Email recorded for {msg.to_email}: {msg.subject} (token: {msg.token})", flush=True)

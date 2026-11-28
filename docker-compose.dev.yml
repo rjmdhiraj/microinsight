@@ -1,0 +1,137 @@
+# MicroInsight Development Services & Overrides Compose File
+# Usage for local development & verification:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+
+services:
+  # Mailpit: Local dev SMTP catcher and webmail UI
+  mailpit:
+    image: axllent/mailpit:v1.23
+    container_name: microinsight-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:8025" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Alert Receiver: Local mock webhook receiver verifying HMAC signatures
+  alert-receiver:
+    image: python:3.12-slim
+    container_name: microinsight-alert-receiver
+    restart: unless-stopped
+    command: [ "python", "/app/receiver.py" ]
+    environment:
+      WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-demo_webhook_signing_secret_12345}
+      PORT: 80
+    volumes:
+      - ./infra/alert-receiver/receiver.py:/app/receiver.py:ro
+    ports:
+      - "127.0.0.1:9999:80"
+
+  # Flagd: OpenFeature flag provider for synthetic demo fault injection
+  flagd:
+    image: ghcr.io/open-feature/flagd@sha256:ff8a3331927805db001af431d27580a404e3dbcdcc1b94426984c46f7564d808
+    container_name: microinsight-flagd
+    restart: unless-stopped
+    command: [ "start", "--uri", "file:/etc/flagd/demo.flagd.json", "--port", "8013" ]
+    volumes:
+      - ./infra/flagd/demo.flagd.json:/etc/flagd/demo.flagd.json:rw
+    ports:
+      - "127.0.0.1:8013:8013"
+
+  # Demo App: Product Catalog Service with synthetic fault injection
+  demo-app:
+    image: ghcr.io/open-telemetry/demo@sha256:01744a4642c67ba6f51d353d3e2b7511bc720202c91996b8bee5a59caf268fc9
+    container_name: microinsight-demo-app
+    restart: unless-stopped
+    entrypoint: [ "/bin/sh", "-c", "./productcatalogservice 2>&1 | tee -a /var/log/demo/productcatalogservice.log" ]
+    volumes:
+      - ./infra/logs:/var/log/demo:rw
+    environment:
+      PRODUCT_CATALOG_SERVICE_PORT: "3550"
+      FLAGD_HOST: flagd
+      FLAGD_PORT: "8013"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_SERVICE_NAME: productcatalogservice
+    ports:
+      - "127.0.0.1:3550:3550"
+    depends_on:
+      flagd:
+        condition: service_started
+
+  # Demo Frontend: OTel demo client driving service-to-service calls
+  demo-frontend:
+    image: ghcr.io/open-telemetry/demo@sha256:f507fd16410775c7b84e97710ec9885ac10fa04d0a919d23c775e782dc7c7e16
+    container_name: microinsight-demo-frontend
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      PRODUCT_CATALOG_ADDR: "demo-app:3550"
+      PRODUCT_CATALOG_SERVICE_ADDR: "demo-app:3550"
+      CURRENCY_ADDR: "demo-app:3550"
+      CURRENCY_SERVICE_ADDR: "demo-app:3550"
+      CART_ADDR: "demo-app:3550"
+      CART_SERVICE_ADDR: "demo-app:3550"
+      RECOMMENDATION_ADDR: "demo-app:3550"
+      RECOMMENDATION_SERVICE_ADDR: "demo-app:3550"
+      SHIPPING_ADDR: "demo-app:3550"
+      SHIPPING_SERVICE_ADDR: "demo-app:3550"
+      CHECKOUT_ADDR: "demo-app:3550"
+      CHECKOUT_SERVICE_ADDR: "demo-app:3550"
+      AD_ADDR: "demo-app:3550"
+      AD_SERVICE_ADDR: "demo-app:3550"
+      FLAGD_HOST: flagd
+      FLAGD_PORT: "8013"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_SERVICE_NAME: frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      demo-app:
+        condition: service_started
+      flagd:
+        condition: service_started
+
+  # Demo Load Generator: Synthetic traffic generation for OTel demo
+  demo-loadgenerator:
+    image: ghcr.io/open-telemetry/demo@sha256:04098562da75030eac3f5d6e00dac5fd14376e8e91978963ccdf9800f0e0fbb2
+    container_name: microinsight-demo-loadgenerator
+    restart: unless-stopped
+    environment:
+      FRONTEND_ADDR: "http://demo-frontend:8080"
+      LOCUST_HOST: "http://demo-frontend:8080"
+      FLAGD_HOST: flagd
+      FLAGD_PORT: "8013"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+      OTEL_SERVICE_NAME: loadgenerator
+      LOCUST_USERS: "5"
+      LOCUST_SPAWN_RATE: "1"
+      LOCUST_AUTOSTART: "true"
+      LOCUST_HEADLESS: "true"
+    depends_on:
+      demo-frontend:
+        condition: service_started
+
+  # Dev overrides for core services
+  backend:
+    environment:
+      ENVIRONMENT: development
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_USE_TLS: "false"
+
+  worker:
+    environment:
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_USE_TLS: "false"
+
+  otel-collector:
+    environment:
+      TEST_INGEST_API_KEY: ${TEST_INGEST_API_KEY:-pk_live_test_key_000000000000000000000000}

@@ -1,7 +1,6 @@
 import logging
 import secrets
 import uuid
-from typing import Optional
 from fastapi import APIRouter, HTTPException, status, Depends
 
 from app.core.auth import get_current_session, require_owner_session, AuthenticatedSession, tenant_transaction

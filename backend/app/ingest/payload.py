@@ -52,7 +52,7 @@ async def read_and_decompress_payload(request: Request) -> bytes:
         decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
         decompressed_chunks = []
         total_decompressed = 0
-        
+
         # Process raw_bytes in chunks
         offset = 0
         raw_len = len(raw_bytes)
@@ -60,7 +60,7 @@ async def read_and_decompress_payload(request: Request) -> bytes:
             end = min(offset + CHUNK_SIZE, raw_len)
             part = raw_bytes[offset:end]
             offset = end
-            
+
             decomp = decompressor.decompress(part)
             if decomp:
                 total_decompressed += len(decomp)
@@ -70,7 +70,7 @@ async def read_and_decompress_payload(request: Request) -> bytes:
                         detail="Decompressed payload size exceeds maximum limit of 20 MB"
                     )
                 decompressed_chunks.append(decomp)
-        
+
         # Flush any trailing bytes
         decomp = decompressor.flush()
         if decomp:
@@ -81,7 +81,7 @@ async def read_and_decompress_payload(request: Request) -> bytes:
                     detail="Decompressed payload size exceeds maximum limit of 20 MB"
                 )
             decompressed_chunks.append(decomp)
-            
+
         return b"".join(decompressed_chunks)
     except HTTPException:
         raise

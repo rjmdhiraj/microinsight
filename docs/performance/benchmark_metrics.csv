@@ -1,0 +1,15 @@
+metric,value,unit
+ingest_actual_throughput,965.02,spans_per_sec
+ingest_p50_latency,8.68,ms
+ingest_p95_latency,17.02,ms
+ingest_p99_latency,82.82,ms
+dashboard_concurrent_users,30,users
+dashboard_qps,78.99,queries_per_sec
+dashboard_p50_latency,39.76,ms
+dashboard_p95_latency,170.06,ms
+dashboard_p99_latency,506.76,ms
+rollup_10x_spans,10000,spans
+rollup_10x_duration,0.057,seconds
+spike_surge_rate,5000,spans_per_sec
+spike_memory_growth,14.73,MB
+spike_recovery_status,PASSED,status

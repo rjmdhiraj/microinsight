@@ -31,7 +31,7 @@ def format_slack_payload(incident: Dict[str, Any], dispatch_kind: str = "initial
     elif dispatch_kind == "resolved":
         header_text = f"✅ [RESOLVED] [{sev}] {title}"
     elif dispatch_kind == "test":
-        header_text = f"🧪 [TEST ALERT] MicroInsight Slack Integration"
+        header_text = "🧪 [TEST ALERT] MicroInsight Slack Integration"
 
     blocks = [
         {

@@ -86,6 +86,12 @@ async def test_startup_refuses_seeded_api_keys_in_deployed_environment(monkeypat
         # In production or staging, lifespan must refuse startup
         for deployed_env in ("production", "staging"):
             monkeypatch.setattr(settings, "ENVIRONMENT", deployed_env)
+            monkeypatch.setattr(settings, "POSTGRES_PASSWORD", "prod_strong_pg_pass_999")
+            monkeypatch.setattr(settings, "REDIS_PASSWORD", "prod_strong_redis_pass_999")
+            monkeypatch.setattr(settings, "CLICKHOUSE_PASSWORD", "prod_strong_ch_pass_999")
+            monkeypatch.setattr(settings, "CLICKHOUSE_INGEST_PASSWORD", "prod_strong_ingest_pass_999")
+            monkeypatch.setattr(settings, "SECRET_KEY", "prod_strong_secret_key_abcdef1234567890")
+            monkeypatch.setattr(settings, "ALERT_ENCRYPTION_KEY", "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
             with pytest.raises(RuntimeError) as exc_info:
                 async with lifespan(app):
                     pass
@@ -103,4 +109,86 @@ async def test_startup_refuses_seeded_api_keys_in_deployed_environment(monkeypat
             await conn.execute("SELECT set_config('app.current_org_id', $1, false);", str(org_id))
             await conn.execute("DELETE FROM api_keys WHERE id = $1;", key_id)
             await conn.execute("DELETE FROM organizations WHERE id = $1;", org_id)
+
+
+@pytest.mark.asyncio
+async def test_unauthenticated_clickhouse_query_as_default_fails_in_deployed_environment(monkeypatch):
+    """
+    In staging or production (deployed environments):
+    An unauthenticated query as the ClickHouse 'default' user (no auth or empty password)
+    must strictly fail with HTTP 401 / Authentication failed.
+    """
+    import httpx
+
+    for deployed_env in ("production", "staging"):
+        monkeypatch.setattr(settings, "ENVIRONMENT", deployed_env)
+        assert is_deployed_environment() is True
+
+        # 1. Unauthenticated GET without headers
+        res_no_auth = httpx.get(
+            f"http://{settings.CLICKHOUSE_HOST}:{settings.CLICKHOUSE_PORT}/?query=SELECT+1",
+            timeout=5.0
+        )
+        assert res_no_auth.status_code in (401, 403, 500)
+        assert any(term in res_no_auth.text.lower() for term in [
+            "authentication failed", "password is incorrect", "access denied", "required_password"
+        ])
+
+        # 2. Unauthenticated GET explicitly passing empty password for 'default' user
+        res_empty_auth = httpx.get(
+            f"http://{settings.CLICKHOUSE_HOST}:{settings.CLICKHOUSE_PORT}/?query=SELECT+1",
+            auth=("default", ""),
+            timeout=5.0
+        )
+        assert res_empty_auth.status_code in (401, 403, 500)
+        assert any(term in res_empty_auth.text.lower() for term in [
+            "authentication failed", "password is incorrect", "access denied", "required_password"
+        ])
+
+
+@pytest.mark.asyncio
+async def test_startup_refuses_default_passwords_in_deployed_environment(monkeypatch):
+    """Lifespan startup must refuse to boot if default passwords are used in deployed environments."""
+    for deployed_env in ("production", "staging"):
+        monkeypatch.setattr(settings, "ENVIRONMENT", deployed_env)
+        # Test with known default password
+        monkeypatch.setattr(settings, "POSTGRES_PASSWORD", "postgres_secure_pass_dev_123")
+        with pytest.raises(RuntimeError) as exc_info:
+            async with lifespan(app):
+                pass
+        assert "Refusing to boot in deployed environment: default/insecure value detected" in str(exc_info.value)
+
+    # In development or test, default password does not block startup
+    for dev_env in ("development", "test"):
+        monkeypatch.setattr(settings, "ENVIRONMENT", dev_env)
+        monkeypatch.setattr(settings, "POSTGRES_PASSWORD", "postgres_secure_pass_dev_123")
+        async with lifespan(app):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_startup_refuses_unprotected_clickhouse_default_user_in_deployed_environment(monkeypatch):
+    """Lifespan startup must refuse to boot if ClickHouse default user is unauthenticated in deployed environments."""
+    from unittest.mock import patch, AsyncMock
+    import httpx
+
+    # Simulate ClickHouse allowing unauthenticated queries
+    mock_resp = httpx.Response(status_code=200, text="1\n")
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_get.return_value = mock_resp
+        # With secure passwords but unprotected default user
+        monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+        monkeypatch.setattr(settings, "POSTGRES_PASSWORD", "prod_strong_pg_pass_999")
+        monkeypatch.setattr(settings, "REDIS_PASSWORD", "prod_strong_redis_pass_999")
+        monkeypatch.setattr(settings, "CLICKHOUSE_PASSWORD", "prod_strong_ch_pass_999")
+        monkeypatch.setattr(settings, "CLICKHOUSE_INGEST_PASSWORD", "prod_strong_ingest_pass_999")
+        monkeypatch.setattr(settings, "SECRET_KEY", "prod_strong_secret_key_abcdef1234567890")
+        monkeypatch.setattr(settings, "ALERT_ENCRYPTION_KEY", "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+
+        with pytest.raises(RuntimeError) as exc_info:
+            async with lifespan(app):
+                pass
+        assert "ClickHouse default user is enabled without authentication" in str(exc_info.value)
+
+
 

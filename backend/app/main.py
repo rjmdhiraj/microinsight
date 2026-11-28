@@ -3,7 +3,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, Response, status, Depends, HTTPException, Query
 from pydantic import BaseModel
 import asyncpg
@@ -21,11 +21,11 @@ from app.api.alerts import router as alerts_router
 from app.api.events import router as events_router
 from app.api.telemetry import router as telemetry_router
 from app.core.auth import get_current_session, AuthenticatedSession, tenant_transaction
+from app.core.security import verify_deployed_passwords, verify_clickhouse_default_user_disabled
 from app.core.lifecycle import auto_resolve_cleared_incidents
 from app.core.encryption import verify_encryption_key_at_startup
 from app.query.telemetry import telemetry_query_service
 from app.schemas import (
-    ServiceItem,
     ServiceDetail,
     ServiceListResponse,
     ServiceTopologyResponse,
@@ -57,8 +57,10 @@ async def lifespan(app: FastAPI):
     # Startup: verify encryption configuration and start background flush loop
     verify_encryption_key_at_startup()
 
-    # Refuse to start in deployed environments if any seeded API keys exist
+    # Refuse to start in deployed environments if insecure defaults or seeded API keys exist
     if is_deployed_environment():
+        verify_deployed_passwords(settings)
+        await verify_clickhouse_default_user_disabled(settings)
         pool = await get_pg_pool()
         async with pool.acquire() as conn:
             seed_count = await conn.fetchval("SELECT count_seeded_api_keys();")
@@ -337,7 +339,7 @@ async def list_incidents(
         LEFT JOIN services s ON s.id = i.root_service_id
         WHERE i.org_id = $1
         """
-        params = [uuid.UUID(session.org_id)]
+        params: List[Any] = [uuid.UUID(session.org_id)]
         if status_filter:
             params.append(status_filter)
             query += f" AND i.status = ${len(params)}"

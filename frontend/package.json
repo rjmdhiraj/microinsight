@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "if [ -f ../infra/scripts/check_type_drift.py ]; then python3 ../infra/scripts/check_type_drift.py || exit 1; fi && next build --webpack",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint src",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "screenshots": "CAPTURE_SCREENSHOTS=true playwright test e2e/capture-screenshots.spec.ts"
