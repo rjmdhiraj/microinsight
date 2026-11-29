@@ -45,9 +45,12 @@ def require_docker():
     if os.path.exists("/.dockerenv"):
         return
     try:
-        from testcontainers.core.docker_client import DockerClient
-        client = DockerClient()
-        assert client.client.ping() is True
+        import docker
+        client = docker.from_env()
+        try:
+            assert client.ping() is True
+        finally:
+            client.close()
     except Exception as e:
         pytest.fail(f"Docker is absent or daemon is not running: {e}")
 

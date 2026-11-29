@@ -127,15 +127,15 @@ async def test_org_deletion_workflow_cleans_postgres_and_clickhouse():
 
         # 3. Call DELETE /api/v1/orgs/current as Owner
         transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            cookies = {"session_token": owner_session_token, "csrf_token": csrf_token}
-            headers = {"x-csrf-token": csrf_token}
-            res = await client.delete("/api/v1/orgs/current", cookies=cookies, headers=headers)
+        cookies = {"session_token": owner_session_token, "csrf_token": csrf_token}
+        headers = {"x-csrf-token": csrf_token}
+        async with AsyncClient(transport=transport, base_url="http://test", cookies=cookies, headers=headers) as client:
+            res = await client.delete("/api/v1/orgs/current")
             assert res.status_code == 200, f"Org deletion failed: {res.text}"
             assert "deleted" in res.json()["message"].lower()
 
             # 4. Assert that subsequent request with same session is immediately rejected (401)
-            res_after = await client.get("/api/v1/orgs/current", cookies=cookies)
+            res_after = await client.get("/api/v1/orgs/current")
             assert res_after.status_code == 401
 
         # 5. Verify Postgres has ZERO rows for this tenant
@@ -151,10 +151,21 @@ async def test_org_deletion_workflow_cleans_postgres_and_clickhouse():
         incidents = await conn.fetch("SELECT * FROM incidents WHERE org_id = $1;", org_id)
         assert len(incidents) == 0, "Incidents were not cascade-deleted"
 
-        # 6. Verify ClickHouse has ZERO telemetry for this tenant
+        # 6. Verify ClickHouse mutations complete (system.mutations) and tenant has ZERO telemetry
         ch_app = clickhouse_connect.get_client(
             host=CH_HOST, port=CH_PORT, username=CH_APP_USER, password=CH_APP_PASS, database=CH_DB
         )
+        import time
+        start_wait = time.time()
+        while time.time() - start_wait < 15.0:
+            pending_mutations = ch_app.query(
+                "SELECT count() FROM system.mutations WHERE database = %(db)s AND is_done = 0",
+                parameters={"db": CH_DB}
+            ).result_rows[0][0]
+            if pending_mutations == 0:
+                break
+            time.sleep(0.2)
+
         count_res = ch_app.query("SELECT count() FROM otel_spans WHERE org_id = %(org_id)s", parameters={"org_id": org_id})
         assert count_res.result_rows[0][0] == 0, "ClickHouse telemetry was not purged for deleted tenant"
         ch_app.close()
@@ -202,10 +213,10 @@ async def test_non_owner_cannot_delete_organization():
             )
 
         transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            cookies = {"session_token": member_session_token, "csrf_token": csrf_token}
-            headers = {"x-csrf-token": csrf_token}
-            res = await client.delete("/api/v1/orgs/current", cookies=cookies, headers=headers)
+        cookies = {"session_token": member_session_token, "csrf_token": csrf_token}
+        headers = {"x-csrf-token": csrf_token}
+        async with AsyncClient(transport=transport, base_url="http://test", cookies=cookies, headers=headers) as client:
+            res = await client.delete("/api/v1/orgs/current")
             assert res.status_code == 403, f"Expected 403 for non-owner, got {res.status_code}: {res.text}"
             assert "Owner" in res.text
 

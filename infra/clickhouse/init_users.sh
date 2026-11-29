@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-clickhouse-client -n <<-EOSQL
+clickhouse-client --password "${CLICKHOUSE_DEFAULT_PASSWORD:-${CLICKHOUSE_PASSWORD:-}}" -n <<-EOSQL
     CREATE USER IF NOT EXISTS microinsight_admin IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_ADMIN_PASSWORD}';
     GRANT ALL ON microinsight_telemetry.* TO microinsight_admin WITH GRANT OPTION;
     GRANT CREATE USER, ALTER USER, DROP USER, ROLE ADMIN, SHOW USERS, CREATE DATABASE, DROP DATABASE, CREATE TABLE, DROP TABLE, INSERT, SELECT, ALTER ON *.* TO microinsight_admin WITH GRANT OPTION;
@@ -19,6 +19,7 @@ clickhouse-client -n <<-EOSQL
     ALTER USER microinsight_app
         SETTINGS readonly = 1, max_execution_time = 5, max_memory_usage = 100000000, max_rows_to_read = 1000000, max_concurrent_queries_for_user = 10;
     GRANT SELECT ON microinsight_telemetry.* TO microinsight_app;
+    GRANT SELECT ON system.mutations TO microinsight_app;
 
     CREATE USER IF NOT EXISTS microinsight_worker IDENTIFIED WITH sha256_password BY '${CLICKHOUSE_WORKER_PASSWORD}';
     GRANT SELECT ON microinsight_telemetry.otel_spans TO microinsight_worker;

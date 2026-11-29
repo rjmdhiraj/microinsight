@@ -170,23 +170,26 @@ async def test_csrf_required_on_all_mutating_endpoints():
     with HTTP 403 Forbidden.
     """
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Mutating request with session but NO CSRF token
-        cookies = {"session_token": "dummy_test_session_token_12345"}
+    # 1. Mutating request with session but NO CSRF token
+    cookies = {"session_token": "dummy_test_session_token_12345"}
+    async with AsyncClient(transport=transport, base_url="http://test", cookies=cookies) as client:
         res = await client.post(
             "/api/v1/auth/switch-org",
             json={"org_id": str(uuid.uuid4())},
-            cookies=cookies
         )
         assert res.status_code == 403, f"Expected 403 for missing CSRF, got {res.status_code}"
         assert "CSRF" in res.text
 
-        # 2. Mutating request with mismatched CSRF token
+    # 2. Mutating request with mismatched CSRF token
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        cookies={"session_token": "dummy_test_session_token_12345", "csrf_token": "token_a"},
+        headers={"x-csrf-token": "token_b"}
+    ) as client:
         res_mismatch = await client.post(
             "/api/v1/auth/switch-org",
             json={"org_id": str(uuid.uuid4())},
-            cookies={"session_token": "dummy_test_session_token_12345", "csrf_token": "token_a"},
-            headers={"x-csrf-token": "token_b"}
         )
         assert res_mismatch.status_code == 403, f"Expected 403 for mismatched CSRF, got {res_mismatch.status_code}"
         assert "CSRF" in res_mismatch.text

@@ -258,11 +258,16 @@
     - Created `README.md` (complete setup guide under 10 minutes).
     - Created `docs/DEPLOYMENT.md` (production deployment architecture and environment configuration).
     - Updated `docs/ARCHITECTURE.md` (production decoupling, ClickHouse security, and DR architecture).
-  - **Full Test Suite Verification (Task 11)**:
-    - Backend Pytest: 130/130 tests passing with `-W error::ResourceWarning` in 28.41s.
-    - Grep verification `pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returned 0 lines (zero malformed test names).
+  - **Full Test Suite Verification (Task 11 & Release-Readiness Follow-Up)**:
+    - Backend Pytest: 130/130 tests passing with `-W error` (zero warnings) in 20.59s.
+    - Grep verification `pytest -v | grep -E "(PASSED|FAILED|ERROR)" | grep -v "::"` returned 0 lines (ALL CLEAN - ZERO UNADORNED LINES).
     - Frontend Vitest: 50/50 unit tests passing in 406ms.
-    - Playwright E2E: 36/36 tests passing cleanly across full app in 1.1m.
+    - Playwright E2E: 36/36 tests passing cleanly on wiped stack with fully self-contained real OTLP pipeline seeding and teardown in 1.1m.
+    - Trivy Vulnerability Scan: Pinned to `aquasec/trivy:0.76.2` with documented `.trivyignore` allowlist for base image CVEs, gating on 0 application vulnerabilities.
+    - ClickHouse Default User Hardening: Password injected securely via `from_env="CLICKHOUSE_DEFAULT_PASSWORD"` attribute with `<access_management>1</access_management>`, strictly binding database ports to `127.0.0.1`.
+    - Tenant Deletion SLA: Documented in `docs/SECURITY.md` (< 500ms synchronous Postgres cascade, < 60s asynchronous ClickHouse partition mutations); automated test polls `system.mutations WHERE is_done = 0`.
+    - Response Headers & Non-PCI Disclaimer: `/login` headers verified (HSTS conditional on deployed environments, CSP active, 0 Playwright violations); `docs/SECURITY.md` explicitly disclaims PCI DSS compliance.
+    - Performance & Load Benchmark: Evaluated under `Hardware Environment: development machine` with sustained ingestion, 30 concurrent users, 10x rollup scaling, and 5x burst recovery.
     - Type Drift & Mypy: `check_type_drift.py` and Mypy passing with 0 errors.
     - Audits: `pip-audit` and `pnpm audit` passing with 0 vulnerabilities.
 

@@ -92,7 +92,10 @@ test.describe("Overview & Topology on Real APIs", () => {
     // If API has points, verify availability matches
     if (points.length > 0) {
       const latestPoint = points[points.length - 1];
-      const availabilityCard = page.locator(`text=${latestPoint.availability.toFixed(2)}%`);
+      const availabilityCard = page
+        .locator(".rounded-2xl")
+        .filter({ hasText: "Availability" })
+        .locator(`text=${latestPoint.availability.toFixed(2)}%`);
       await expect(availabilityCard).toBeVisible();
     }
 

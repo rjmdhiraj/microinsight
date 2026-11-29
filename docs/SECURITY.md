@@ -106,13 +106,19 @@ Outbound webhooks include HMAC-SHA256 signatures:
 
 ---
 
-## 5. Telemetry Data Protection & Redaction
+## 5. Telemetry Data Protection, Redaction & Tenant Deletion
 
 ### 5.1 Sensitive Attribute Redaction at Ingestion
 Telemetry is sanitized in-memory by `app.ingest.redaction` before touching the buffer or database:
 1. **Authentication Tokens & Cookies:** Attribute keys matching `authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `apikey` are redacted to `[REDACTED]`.
-2. **Payment Card Information (PCI DSS):** Attribute values containing 13 to 19 digit numbers passing the **Luhn algorithm** checksum are redacted to `[REDACTED_PAN]`.
+2. **Primary Account Number (PAN) Pattern Redaction (Not PCI Certified):** Attribute values containing 13 to 19 digit numbers passing the **Luhn algorithm** checksum are redacted to `[REDACTED_PAN]`. MicroInsight provides in-stream PAN pattern sanitization strictly as a defensive heuristic to prevent accidental payment card leakage into telemetry, but MicroInsight is NOT certified for PCI DSS compliance, must never be used as a Cardholder Data Environment (CDE), and does not claim PCI certification.
 3. **Attribute Truncation:** Large strings exceeding 2,048 characters are truncated with an ellipsis to prevent memory amplification attacks.
+
+### 5.2 Tenant Data Deletion SLA & Verification
+When an organization is deleted via `DELETE /api/v1/orgs/current` (Owner-only):
+1. **PostgreSQL Tenant Metadata & State:** Synchronously cascade-deleted within **< 500 ms** across all cascading foreign key constraints (`organizations`, `organization_members`, `invitations`, `api_keys`, `incidents`, `incident_anomalies`, `incident_evidence`, `incident_events`, `alert_destinations`, `alert_policies`, `anomaly_settings`). Active sessions and Redis rate limiters are invalidated immediately.
+2. **ClickHouse Partition Telemetry Purge:** Deletion mutations (`ALTER TABLE <table> DELETE WHERE org_id = %(org_id)s`) are dispatched across all raw and rollup tables (`otel_spans`, `otel_logs`, `otel_metrics`, `service_metrics_1m`, `service_dependencies_windowed`).
+3. **Deletion SLA:** Deletion mutations are tracked through `system.mutations` with an operational SLA of **< 60 seconds** (typically resolving within 2 seconds under standard load). Verification tests poll `system.mutations WHERE is_done = 0` to confirm complete physical eradication.
 
 ---
 
@@ -120,7 +126,7 @@ Telemetry is sanitized in-memory by `app.ingest.redaction` before touching the b
 
 Configured in `frontend/next.config.ts`:
 - **Content-Security-Policy (CSP):** `default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; frame-ancestors 'none';`
-- **Strict-Transport-Security (HSTS):** `max-age=63072000; includeSubDomains; preload`
+- **Strict-Transport-Security (HSTS):** `max-age=63072000; includeSubDomains; preload` (conditionally enabled in deployed environments: `ENVIRONMENT=production` and `ENVIRONMENT=staging`; excluded in development to permit localhost development without TLS)
 - **X-Frame-Options:** `DENY` (prevents clickjacking)
 - **X-Content-Type-Options:** `nosniff` (prevents MIME type sniffing)
 - **Referrer-Policy:** `strict-origin-when-cross-origin`

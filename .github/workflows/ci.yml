@@ -90,7 +90,7 @@ jobs:
         run: |
           pnpm audit --prod --audit-level=high | tee ../reports/security/pnpm-audit-report.txt
 
-      - name: Container Image Vulnerability Scan (Pinned Trivy 0.60.0)
+      - name: Container Image Vulnerability Scan (Pinned Trivy 0.76.2)
         run: |
           ./infra/scripts/scan_images.sh
           # Check for HIGH or CRITICAL findings in application layers

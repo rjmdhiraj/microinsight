@@ -12,29 +12,34 @@ IMAGES=(
   "ghcr.io/open-telemetry/demo@sha256:04098562da75030eac3f5d6e00dac5fd14376e8e91978963ccdf9800f0e0fbb2"
 )
 
-TRIVY_IMAGE="aquasec/trivy:0.60.0"
-OUTPUT_FILE="docs/security/image_scan_results.txt"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TRIVY_IMAGE="aquasec/trivy:0.76.2"
+OUTPUT_FILE="$ROOT_DIR/docs/security/image_scan_results.txt"
 CACHE_DIR="/tmp/trivy-cache"
-mkdir -p docs/security "$CACHE_DIR"
+IGNORE_FILE="$ROOT_DIR/.trivyignore"
+mkdir -p "$ROOT_DIR/docs/security" "$CACHE_DIR"
 
-echo "=== MicroInsight Container Image Security Scanner (Trivy 0.60.0) ===" | tee "$OUTPUT_FILE"
+echo "=== MicroInsight Container Image Security Scanner (Trivy 0.76.2) ===" | tee "$OUTPUT_FILE"
 echo "Scan date: $(date -u '+%Y-%m-%dT%H:%M:%SZ')" | tee -a "$OUTPUT_FILE"
-echo "Scanner: aquasec/trivy:0.60.0" | tee -a "$OUTPUT_FILE"
+echo "Scanner: aquasec/trivy:0.76.2" | tee -a "$OUTPUT_FILE"
+echo "Allowlist: .trivyignore (documented base image CVE exclusions)" | tee -a "$OUTPUT_FILE"
 echo "====================================================================" | tee -a "$OUTPUT_FILE"
 
 for img in "${IMAGES[@]}"; do
   echo "" | tee -a "$OUTPUT_FILE"
   echo ">>> Scanning image: $img <<<" | tee -a "$OUTPUT_FILE"
   if command -v trivy >/dev/null 2>&1; then
-    trivy image --scanners vuln --severity HIGH,CRITICAL "$img" 2>&1 | tee -a "$OUTPUT_FILE"
+    trivy image --scanners vuln --severity HIGH,CRITICAL --ignorefile "$IGNORE_FILE" "$img" 2>&1 | tee -a "$OUTPUT_FILE"
   else
     docker run --rm \
       -v /var/run/docker.sock:/var/run/docker.sock \
       -v "$CACHE_DIR":/root/.cache \
+      -v "$IGNORE_FILE":/root/.trivyignore:ro \
       "$TRIVY_IMAGE" image \
       --scanners vuln \
       --db-repository public.ecr.aws/aquasecurity/trivy-db:2 \
       --severity HIGH,CRITICAL \
+      --ignorefile /root/.trivyignore \
       "$img" 2>&1 | tee -a "$OUTPUT_FILE"
   fi
 done
