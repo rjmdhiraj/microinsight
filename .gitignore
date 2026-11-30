@@ -1,67 +1,154 @@
-# Environment files
-.env
-.env.local
-.env.*.local
-!.env.example
+# =====================================================
+# MicroInsight .gitignore
+# =====================================================
 
-# Python
+# ---------- Secrets and local config (never commit) ----------
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.cert
+*.crt
+*.jks
+secrets/
+credentials*.json
+service-account*.json
+
+# ---------- Docker and local container state ----------
+# Dockerfiles, .dockerignore and docker-compose*.yml ARE committed.
+# Ignore only local overrides, data, and exported images.
+docker-compose.override.yml
+docker-compose.local.yml
+docker-volumes/
+.docker/
+*.tar
+*.tar.gz
+*.tgz
+postgres-data/
+clickhouse-data/
+redis-data/
+mailpit-data/
+data/
+.trivy/
+trivy-cache/
+
+# ---------- Operating system ----------
+.DS_Store
+.DS_Store?
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# ---------- Editors and IDEs ----------
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.sublime-project
+*.sublime-workspace
+
+# ---------- Local AI-tool state (keep AGENTS.md committed) ----------
+.cursor/
+.claude/settings.local.json
+.gemini/tmp/
+*.local.md
+
+# ---------- Python ----------
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-env/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-!frontend/src/lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-.nox/
 .venv/
 venv/
+env/
 ENV/
-
-# Node / Frontend
-node_modules/
-.next/
-out/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.cover
+nosetests.xml
+*.egg-info/
+*.egg
+.eggs/
+.installed.cfg
 build/
+dist/
+pip-wheel-metadata/
+
+# ---------- Node, pnpm and Next.js ----------
+node_modules/
+.pnpm-store/
 .pnp
 .pnp.js
+.next/
+out/
+.turbo/
+.vercel/
+.cache/
 coverage/
-playwright-report/
-test-results/
 *.tsbuildinfo
 next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
-# Operating Systems
-.DS_Store
-Thumbs.db
+# ---------- Test and load-test artifacts ----------
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+.locust/
+tests/load/*.html
+tests/load/*.csv
+!docs/performance/*.csv
 
-# IDEs
-.idea/
-.vscode/
-*.swp
-*.swo
+# ---------- Large media & video production (omit from git) ----------
+docs/video/
+video/
+*.webm
+*.mp4
+*.mov
+*.avi
+*.mkv
+artifacts_video/
 
-# Docker / Logs
+# ---------- Logs, backups and local databases ----------
 *.log
-docker-volumes/
+infra/logs/*
+!infra/logs/.gitkeep
+backups/
+*.dump
+*.sql.gz
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+dump.rdb
 
-# pnpm
-.pnpm-store/
+# ---------- Terraform (when added) ----------
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform/
+.terraform.lock.hcl.bak
+crash.log
