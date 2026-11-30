@@ -3,6 +3,8 @@
 > **Explainable Observability & Root-Cause Analysis for Microservices**
 
 [![MicroInsight CI](https://github.com/rjmdhiraj/microinsight/actions/workflows/ci.yml/badge.svg)](https://github.com/rjmdhiraj/microinsight/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v1.0.0-blue.svg)](https://github.com/rjmdhiraj/microinsight/releases/tag/v1.0.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg?logo=next.js&logoColor=white)](https://nextjs.org/)
 [![ClickHouse 26.8 LTS](https://img.shields.io/badge/ClickHouse-26.8%20LTS-FCE444.svg?logo=clickhouse&logoColor=black)](https://clickhouse.com/)
@@ -83,44 +85,42 @@ Open your browser to:
 
 ## Architecture Overview
 
-```
-                      +-----------------------------+
-                      |   OTel SDK / Collector      |
-                      +--------------+--------------+
-                                     | OTLP/HTTP (x-microinsight-api-key)
-                                     v
-                      +-----------------------------+
-                      |    Ingest Gateway (FastAPI) |
-                      |    - Token Bucket Limiter   |
-                      |    - Sensitive Data Redactor|
-                      |    - Ring Buffer (64MB/2s)  |
-                      +--------------+--------------+
-                                     |
-               +---------------------+---------------------+
-               |                     |                     |
-               v                     v                     v
-       +---------------+     +---------------+     +---------------+
-       |  PostgreSQL   |     |  ClickHouse   |     |     Redis     |
-       |  - FORCE RLS  |     |  - Raw Spans  |     |  - Sessions   |
-       |  - Tenancy    |     |  - Raw Logs   |     |  - Rate Limits|
-       |  - Incidents  |     |  - 1m Rollups |     |  - ARQ Broker |
-       +---------------+     +---------------+     +---------------+
-               ^                     ^                     ^
-               |                     |                     |
-       +-------+---------------------+---------------------+-------+
-       |                  AI Engine ARQ Worker                     |
-       |  - Minute Rollup Recompute (1m idempotent windows)        |
-       |  - Median/MAD Anomaly Detector (TTE memory, Latency, Err) |
-       |  - RCA Synthesizer (Callee-First Graph Traversal)         |
-       +-----------------------------+-----------------------------+
-                                     |
-                                     v
-                      +-----------------------------+
-                      |      Next.js Frontend       |
-                      |   - App Shell & Dashboard   |
-                      |   - Topology Graph          |
-                      |   - Real-time Incidents     |
-                      +-----------------------------+
+```mermaid
+flowchart TD
+    subgraph Producers ["Telemetry Sources"]
+        OTEL["OTel SDK / Collector"]
+    end
+
+    subgraph Ingestion ["Ingestion Gateway"]
+        INGEST["FastAPI Ingest Gateway<br/>• Token Bucket Limiter<br/>• Sensitive Data Redactor<br/>• Ring Buffer 64MB / 2s"]
+    end
+
+    subgraph Storage ["Multi-Tenant Storage Layer"]
+        PG[("PostgreSQL 16<br/>• FORCE RLS Tenancy<br/>• Incidents & Metadata")]
+        CH[("ClickHouse 26.8 LTS<br/>• Raw Spans & Logs<br/>• ReplacingMergeTree Rollups")]
+        REDIS[("Redis 7.4<br/>• Fast-Path Session Cache<br/>• ARQ Task Broker")]
+    end
+
+    subgraph Engine ["Analysis & AI Engine"]
+        WORKER["ARQ Background Worker<br/>• 1m Idempotent Discrete Rollups<br/>• Median / MAD Anomaly Detector<br/>• Callee-First RCA Graph Traversal"]
+    end
+
+    subgraph Presentation ["Presentation Layer"]
+        FRONTEND["Next.js 16 Web UI<br/>• App Shell & Command Palette<br/>• Interactive Topology Graph<br/>• Real-Time Incident Explorer"]
+    end
+
+    OTEL -->|"OTLP / HTTP & gRPC<br/>x-microinsight-api-key"| INGEST
+    INGEST -->|"Batch Flush"| CH
+    INGEST -->|"Token Auth"| REDIS
+    INGEST -->|"Tenancy"| PG
+
+    WORKER <-->|"Rollup Recompute"| CH
+    WORKER <-->|"Task Queue"| REDIS
+    WORKER <-->|"Incident Lifecycle"| PG
+
+    FRONTEND <-->|"Fast Topology & Rollup Queries"| CH
+    FRONTEND <-->|"Auth & RBAC"| PG
+    FRONTEND <-->|"Session State"| REDIS
 ```
 
 ---
