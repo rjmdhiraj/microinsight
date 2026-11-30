@@ -29,7 +29,7 @@ for img in "${IMAGES[@]}"; do
   echo "" | tee -a "$OUTPUT_FILE"
   echo ">>> Scanning image: $img <<<" | tee -a "$OUTPUT_FILE"
   if command -v trivy >/dev/null 2>&1; then
-    trivy image --scanners vuln --severity HIGH,CRITICAL --ignorefile "$IGNORE_FILE" "$img" 2>&1 | tee -a "$OUTPUT_FILE"
+    trivy image --scanners vuln --db-repository ghcr.io/aquasecurity/trivy-db:2 --severity HIGH,CRITICAL --ignorefile "$IGNORE_FILE" "$img" 2>&1 | tee -a "$OUTPUT_FILE"
   else
     docker run --rm \
       -v /var/run/docker.sock:/var/run/docker.sock \
@@ -37,7 +37,7 @@ for img in "${IMAGES[@]}"; do
       -v "$IGNORE_FILE":/root/.trivyignore:ro \
       "$TRIVY_IMAGE" image \
       --scanners vuln \
-      --db-repository public.ecr.aws/aquasecurity/trivy-db:2 \
+      --db-repository ghcr.io/aquasecurity/trivy-db:2 \
       --severity HIGH,CRITICAL \
       --ignorefile /root/.trivyignore \
       "$img" 2>&1 | tee -a "$OUTPUT_FILE"
