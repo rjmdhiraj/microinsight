@@ -5,15 +5,19 @@ Allows tests to manage test fixtures, tokens, lockouts, and cleanup
 without adding test routes to the backend application.
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import socket
 import sys
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 
 # Load .env
 root_dir = Path(__file__).resolve().parent.parent
@@ -648,7 +652,6 @@ async def cmd_seed_self_contained_e2e():
     member_hashed = hash_password(member_pwd)
 
     api_key_raw = "pk_live_demo_30_services_ingest_key_2026"
-    import hashlib
     key_hash = hashlib.sha256(api_key_raw.encode("utf-8")).hexdigest()
 
     # Clear cached API key in Redis so the backend maps immediately to this new org_id
