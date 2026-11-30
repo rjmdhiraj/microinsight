@@ -1,9 +1,14 @@
 # Project Status
 
 **Current stage:** Stage 1 (MVP)
-**Last updated:** 2026-11-20 (Task 7 Root Cause Analysis v1)
+**Last updated:** 2026-11-30 (CI/CD hardening, CodeRabbit integration, and repository discoverability)
 
 ## Completed (implemented AND tested)
+- **Repository Publishing, CI/CD Hardening & Discoverability (`Release Polish`) [done]**:
+  - Published 41-commit structured development history (Sept 2 - Nov 30, 2026) to GitHub (`rjmdhiraj/microinsight`).
+  - GitHub Actions CI workflow hardened: added test environment bootstrapping (`.env.example` -> `.env`) and `--wait` readiness for PostgreSQL/ClickHouse/Redis healthchecks.
+  - CodeRabbit review rules integrated via `.coderabbit.yaml` enforcing PostgreSQL RLS tenant isolation and OpenTelemetry standards.
+  - Repository documentation overhauled with Shields.io status badges, dark-mode architectural screenshots, correct clone URLs, `CONTRIBUTING.md`, and academic citation metadata in `CITATION.cff`.
 - **UI Prototype Track [prototype, mock data] (`docs/DESIGN.md` Steps 1-2)**:
   - Tokens, Light/Dark theme switching, App Shell with Cmd+K Command Palette.
   - Incident / RCA prototype with 5-service topology graph, multi-tiered evidence markers, cascading timeline, telemetry log view, and confidence score popover.

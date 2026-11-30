@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+  path_instructions:
+    - path: "backend/**"
+      instructions: |
+        - Verify all database queries enforce PostgreSQL Row-Level Security (RLS) with `app.current_org_id` context.
+        - Ensure tenant isolation cannot be bypassed in any endpoint.
+        - Verify OpenTelemetry OTLP ingest endpoints validate API keys with SHA-256 caching in Redis.
+        - Confirm rate limits, payload bounds (5MB/20MB), and PAN data redaction are maintained.
+    - path: "ai-engine/**"
+      instructions: |
+        - Verify anomaly detection preserves statistical boundaries (Median/MAD, OLS linear regression for memory TTE).
+        - Ensure RCA graph traversal follows the callee-first walk algorithm defined in `docs/RCA.md`.
+        - Ensure worker tasks are fully idempotent.
+    - path: "frontend/**"
+      instructions: |
+        - Verify Next.js (App Router) client components vs server components separation.
+        - Check that design tokens, dark/light theme switching, and WCAG accessibility standards (axe-core) are respected.
+        - Ensure demo data fixtures are visibly marked with "Sample data".
+  path_filters:
+    - "!docs/screenshots/**"
+    - "!docs/video/**"
+    - "!docs/evidence/**"
+    - "!reports/**"
+    - "!frontend/playwright-report/**"
+    - "!frontend/test-results/**"
+    - "!*.lock"
+    - "!pnpm-lock.yaml"
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  opt_out: false

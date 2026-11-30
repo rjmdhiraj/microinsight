@@ -115,6 +115,10 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Configure Test Environment
+        run: |
+          cp .env.example .env
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -124,8 +128,8 @@ jobs:
 
       - name: Start Database & Broker Services
         run: |
-          docker compose up -d postgres clickhouse redis
-          # Wait for healthchecks
+          docker compose up -d --wait postgres clickhouse redis
+          # Verify running containers
           docker compose ps
 
       - name: Run Database Migrations
@@ -173,6 +177,7 @@ jobs:
         working-directory: frontend
         run: |
           pnpm install --frozen-lockfile
+          mkdir -p ../reports/vitest
           pnpm test -- --reporter=default --reporter=junit --outputFile=../reports/vitest/junit.xml
 
       - name: Start Full Application Stack for E2E

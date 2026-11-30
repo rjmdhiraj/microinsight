@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use MicroInsight in your research or project, please cite it as below."
+title: "MicroInsight: Explainable Observability and Automated Root-Cause Analysis for Microservices"
+authors:
+  - family-names: "Malik"
+    given-names: "Rajat"
+    email: "rajatmalik2004@gmail.com"
+repository-code: "https://github.com/rjmdhiraj/microinsight"
+url: "https://github.com/rjmdhiraj/microinsight"
+abstract: "A multi-tenant observability and root-cause analysis platform for distributed microservices ingesting OpenTelemetry traces, metrics, and logs into ClickHouse and PostgreSQL, featuring automated statistical anomaly detection and explainable evidence-backed diagnoses."
+keywords:
+  - opentelemetry
+  - clickhouse
+  - observability
+  - root-cause-analysis
+  - microservices
+  - distributed-tracing
+  - anomaly-detection
+license: "MIT"
+version: 1.0.0
+date-released: 2026-11-30

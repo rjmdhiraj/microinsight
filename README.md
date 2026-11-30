@@ -2,7 +2,39 @@
 
 > **Explainable Observability & Root-Cause Analysis for Microservices**
 
-MicroInsight is a multi-tenant observability and root-cause analysis (RCA) platform designed for engineering teams running microservices without a dedicated SRE team. It ingests standard OpenTelemetry traces, metrics, and logs, constructs real-time service dependency graphs, detects statistical anomalies, and generates evidence-backed, explainable diagnoses.
+[![MicroInsight CI](https://github.com/rjmdhiraj/microinsight/actions/workflows/ci.yml/badge.svg)](https://github.com/rjmdhiraj/microinsight/actions/workflows/ci.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg?logo=next.js&logoColor=white)](https://nextjs.org/)
+[![ClickHouse 26.8 LTS](https://img.shields.io/badge/ClickHouse-26.8%20LTS-FCE444.svg?logo=clickhouse&logoColor=black)](https://clickhouse.com/)
+[![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-Standard-blueviolet.svg?logo=opentelemetry&logoColor=white)](https://opentelemetry.io/)
+[![Docker Compose](https://img.shields.io/badge/Docker%20Compose-Ready-2496ED.svg?logo=docker&logoColor=white)](docker-compose.yml)
+[![CodeRabbit](https://img.shields.io/badge/CodeRabbit-Review-FF5C5C.svg)](.coderabbit.yaml)
+
+MicroInsight is a multi-tenant observability and root-cause analysis (RCA) platform designed for engineering teams running microservices without a dedicated SRE team. It ingests standard OpenTelemetry traces, metrics, and logs into ClickHouse and PostgreSQL, constructs real-time service dependency graphs, detects statistical anomalies, and generates evidence-backed, explainable diagnoses.
+
+![MicroInsight Incident RCA Overview](docs/screenshots/step3/incident-detail-dark.png)
+
+---
+
+## Key Highlights
+
+- **Explainable Root Cause Analysis**: Walks service dependency graphs callee-first to isolate root cause origins and compute mathematical confidence scores based on cascading latency and error evidence.
+- **High-Throughput Ingestion**: Bounded in-memory ring-buffer buffering OTLP spans and logs into ClickHouse with automated discrete 1-minute rollups.
+- **Statistical Anomaly Detection**: Median/MAD adaptive baselines combined with Time-to-Exhaustion (TTE) linear regression for container memory leak detection.
+- **Multi-Tenant Isolation**: Hardened PostgreSQL Row-Level Security (RLS) and ClickHouse credential isolation.
+- **Self-Hosted Simplicity**: Fully operational with `docker compose` in under 10 minutes.
+
+---
+
+## Visual Tour
+
+| Service Dependency Topology | Real-Time Telemetry Rollups |
+| :---: | :---: |
+| ![Service Topology](docs/screenshots/step4/topology-dark.png) | ![Overview Banner](docs/screenshots/step5/overview-banner-dark.png) |
+
+| Telemetry Explorers (Logs & Spans) | Onboarding & Integration Wizard |
+| :---: | :---: |
+| ![Telemetry Logs](docs/screenshots/step5/logs-dark.png) | ![Onboarding Wizard](docs/screenshots/step6/onboarding-wizard-dark.png) |
 
 ---
 
@@ -15,7 +47,7 @@ MicroInsight is a multi-tenant observability and root-cause analysis (RCA) platf
 
 ### 1. Clone & Configure Environment
 ```bash
-git clone https://github.com/microinsight/microinsight.git
+git clone https://github.com/rjmdhiraj/microinsight.git
 cd microinsight
 
 # Copy example environment configuration
@@ -111,7 +143,31 @@ make audit
 
 ---
 
+## Contributing & Community
+- Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTING.md) before submitting pull requests.
+- Code reviews are automatically assisted by [CodeRabbit](.coderabbit.yaml) with architectural verification rules.
+
+---
+
+## Research & Citation
+
+If you use MicroInsight in academic research or technical studies, please cite it using the metadata in [CITATION.cff](CITATION.cff) or the following format:
+
+```bibtex
+@software{microinsight2026,
+  author = {Malik, Rajat},
+  title = {MicroInsight: Explainable Observability and Automated Root-Cause Analysis for Microservices},
+  year = {2026},
+  publisher = {GitHub},
+  journal = {GitHub repository},
+  howpublished = {\url{https://github.com/rjmdhiraj/microinsight}}
+}
+```
+
+---
+
 ## License & Security
 - Security Architecture & Controls: See [docs/SECURITY.md](docs/SECURITY.md)
 - Backup & Disaster Recovery: See [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)
 - Production Deployment: See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- License: Open source under the MIT License (see [CITATION.cff](CITATION.cff)).
