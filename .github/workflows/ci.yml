@@ -197,6 +197,7 @@ jobs:
         env:
           E2E_BASE_URL: http://127.0.0.1:3000
           CI: "true"
+          PYTHON_BIN: "python3"
         run: |
           pnpm exec playwright test
 

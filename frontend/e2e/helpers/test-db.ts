@@ -1,8 +1,10 @@
 import { execSync } from "child_process";
 import * as path from "path";
+import * as fs from "fs";
 
 const HELPER_PATH = path.resolve(__dirname, "../../../tests/e2e_db_helper.py");
-const PYTHON_BIN = path.resolve(__dirname, "../../../.venv/bin/python");
+const localVenv = path.resolve(__dirname, "../../../.venv/bin/python");
+const PYTHON_BIN = process.env.PYTHON_BIN || (fs.existsSync(localVenv) ? localVenv : "python3");
 
 function runHelper(command: string): any {
   const fullCmd = `"${PYTHON_BIN}" "${HELPER_PATH}" ${command}`;
